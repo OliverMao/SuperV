@@ -49,7 +49,7 @@ watch(() => state.resultVideoUrl, () => {
 </template>
 
 <style scoped>
-.result { width: min(760px, 100%); }
+.result { width: min(860px, 100%); }
 .loading {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
   padding: 80px 0; font-size: 14px; color: #9aa0ab;

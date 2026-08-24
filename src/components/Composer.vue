@@ -226,7 +226,7 @@ function withCheck(option, isActive) {
   padding-top: 0;
 }
 .agent-slot {
-  width: min(680px, 100%);
+  width: min(860px, 100%);
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -235,7 +235,7 @@ function withCheck(option, isActive) {
 }
 
 .input-bar {
-  width: min(680px, 100%);
+  width: min(860px, 100%);
   display: flex; align-items: center; gap: 6px;
   background: #1a1c22;
   border: 1px solid #2a2d36;
@@ -271,7 +271,7 @@ function withCheck(option, isActive) {
 .prompt-input :deep(.n-input__placeholder) { color: #565b66; }
 
 .toolbar {
-  width: min(680px, 100%);
+  width: min(860px, 100%);
   display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
   padding: 8px 6px 0;
 }
@@ -281,7 +281,7 @@ function withCheck(option, isActive) {
   border-top: 1px solid #262931;
 }
 .manual-confirm {
-  width: min(680px, 100%);
+  width: min(860px, 100%);
   display: flex; align-items: center; gap: 10px;
   padding: 8px 6px 0; font-size: 12px; color: #dfe1e6;
 }

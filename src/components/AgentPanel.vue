@@ -265,7 +265,7 @@ defineExpose({ running, sendTurn });
             <!-- 结果卡片 -->
             <div v-if="t.result" class="result-card">
               <div class="rc-row">
-                <span class="rc-label">优化后提示词</span>
+                <span class="rc-label">生成</span>
                 <div class="rc-prompt">{{ t.result.prompt }}</div>
               </div>
               <div v-if="t.result.questions && t.result.questions.length" class="rc-row">
@@ -354,14 +354,14 @@ defineExpose({ running, sendTurn });
 }
 .agent-head {
   display: flex; align-items: center; gap: 8px;
-  padding: 4px 14px 10px; border-bottom: 1px solid #262931; flex: 0 0 auto;
+  padding: 4px 24px 10px; border-bottom: 1px solid #262931; flex: 0 0 auto;
 }
 .agent-head b { font-size: 13px; color: #f2f3f5; }
 .agent-sub { font-size: 11px; color: #6a707c; margin-left: auto; }
 .agent-close { margin-left: 2px; }
 
 .agent-body {
-  flex: 1 1 auto; overflow-y: auto; padding: 14px;
+  flex: 1 1 auto; overflow-y: auto; padding: 18px 24px;
   display: flex; flex-direction: column; gap: 12px;
   scrollbar-width: thin; scrollbar-color: #3a4050 transparent;
 }
@@ -373,7 +373,7 @@ defineExpose({ running, sendTurn });
 .msg-ai { display: flex; align-items: flex-start; gap: 8px; }
 .bubble {
   padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 1.6;
-  color: #dfe1e6; word-break: break-word; white-space: pre-wrap; max-width: 480px;
+  color: #dfe1e6; word-break: break-word; white-space: pre-wrap; max-width: 760px;
 }
 .bubble.user { background: #274a78; border: 1px solid #3461a0; border-top-right-radius: 3px; }
 .bubble.ai { background: #171a21; border: 1px solid #23262f; border-top-left-radius: 3px; }
@@ -381,7 +381,7 @@ defineExpose({ running, sendTurn });
   display: inline-flex; align-items: center; gap: 8px;
   font-size: 12px; color: #7d838f; min-height: 34px;
 }
-.ai-box { display: flex; flex-direction: column; align-items: flex-start; max-width: 480px; }
+.ai-box { display: flex; flex-direction: column; align-items: flex-start; max-width: 760px; }
 
 .think { margin-bottom: 6px; width: 100%; }
 .think summary { font-size: 11px; color: #7d838f; cursor: pointer; }
@@ -392,7 +392,7 @@ defineExpose({ running, sendTurn });
 }
 
 .result-card {
-  margin-top: 8px; background: #10131a; border: 1px solid #232c3f; border-radius: 10px;
+  margin-top: 14px; background: #10131a; border: 1px solid #232c3f; border-radius: 10px;
   padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; width: 100%;
 }
 .rc-row { display: flex; flex-direction: column; gap: 4px; }
@@ -412,7 +412,7 @@ defineExpose({ running, sendTurn });
 .agent-err { color: #f87171; font-size: 13px; }
 
 .agent-foot {
-  flex: 0 0 auto; padding: 10px 14px; border-top: 1px solid #262931;
+  flex: 0 0 auto; padding: 10px 24px; border-top: 1px solid #262931;
   display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-height: 48px;
 }
 .foot-actions {
@@ -430,6 +430,7 @@ defineExpose({ running, sendTurn });
 .gen-title { font-size: 11px; color: #565b66; }
 .gen-item {
   position: relative;
+  margin-top: 14px;
   background: #10131a; border: 1px solid #232c3f; border-radius: 10px; padding: 8px; cursor: pointer;
 }
 .gen-item.active { border-color: #38bdf8; }

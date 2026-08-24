@@ -17,7 +17,7 @@ import { state, actions, getters } from '../store.js';
 
 <style scoped>
 .ref-strip {
-  width: min(680px, 100%);
+  width: min(860px, 100%);
   display: flex; gap: 8px;
   padding: 0 0 10px;
 }
