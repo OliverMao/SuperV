@@ -2,8 +2,11 @@
 logs/
 *.log
 
-# 视频结果暂存
+# 视频结果暂存（旧版根目录）
 /tmp_videos/
+
+# 后端运行时数据（历史对话 JSON / 视频结果 / 服务日志）
+/server/data/
 
 # Node
 node_modules/

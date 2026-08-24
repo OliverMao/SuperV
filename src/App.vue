@@ -1,13 +1,17 @@
 <script setup>
-import { onUnmounted } from 'vue';
+import { onMounted, onUnmounted } from 'vue';
 import { NConfigProvider, NMessageProvider, NGlobalStyle, darkTheme, zhCN, dateZhCN } from 'naive-ui';
 import Sidebar from './components/Sidebar.vue';
 import TopBar from './components/TopBar.vue';
 import ResultPanel from './components/ResultPanel.vue';
 import Composer from './components/Composer.vue';
 import HelpFab from './components/HelpFab.vue';
-import { state } from './store.js';
+import { state, actions } from './store.js';
 import { themeOverrides } from './naive.js';
+
+onMounted(() => {
+  actions.initHistory();   // 启动时从后端拉取历史对话（自动迁移旧版 localStorage 数据）
+});
 
 onUnmounted(() => {
   state.refs.forEach(r => URL.revokeObjectURL(r.url));

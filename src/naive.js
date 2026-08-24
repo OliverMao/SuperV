@@ -36,7 +36,7 @@ export const themeOverrides = {
   }
 };
 
-// 全局离散消息（可在 store 等非组件处调用）
-export const { message } = createDiscreteApi(['message'], {
+// 全局离散消息/对话框（可在 store 等非组件处调用）
+export const { message, dialog } = createDiscreteApi(['message', 'dialog'], {
   configProviderProps: { theme: darkTheme, themeOverrides }
 });

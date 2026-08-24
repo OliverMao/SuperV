@@ -1,22 +1,23 @@
 <script setup>
-import { ref, nextTick, onMounted, onBeforeUnmount } from 'vue';
-import { NButton, NIcon, NInput, NSpin, NTag } from 'naive-ui';
-import { CloseOutline, SendOutline, SparklesOutline, CheckmarkOutline } from '@vicons/ionicons5';
+import { ref, nextTick, onMounted, onBeforeUnmount, computed } from 'vue';
+import { NButton, NIcon, NInput } from 'naive-ui';
+import { CloseOutline, SendOutline, SparklesOutline } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
 import { MODES } from '../config.js';
 
 const emit = defineEmits(['close']);
 
-// 一个对话 = 一个 pi session（放项目 agent/.pi/sessions/ 下），多轮共用同一 sessionId
-const sessionId = 'con' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-
-const turns = ref([]);        // [{role:'user'|'assistant', content, thinking, result?}]
-const procs = ref([]);        // 过程事件（执行过程展示）
+// 一个对话 = 一个 pi session（放项目 agent/.pi/sessions/ 下），多轮共用同一 sessionId。
+// 对话轮次持久化在 store（state.agentTurns），随会话一起存储/复原。
+const turns = computed(() => state.agentTurns);
+const procs = ref([]);        // 过程事件（执行过程展示，临时）
 const running = ref(false);
 const phase = ref('idle');    // idle|thinking|asking|done|error
 const errMsg = ref('');
 const reply = ref('');
+const replyInputEl = ref(null);
 const bodyEl = ref(null);
+const viewVideo = ref('');   // 放大查看的当前视频 url
 
 function scroll() {
   nextTick(() => { const el = bodyEl.value; if (el) el.scrollTop = el.scrollHeight; });
@@ -36,18 +37,17 @@ function renderParts(parts) {
     if (p.type === 'text') text += s;
     else thinking += s + '\n';   // thinking / reasoning 等推理过程
   }
-  const cur = turns.value[turns.value.length - 1];
+  const cur = state.agentTurns[state.agentTurns.length - 1];
   if (!cur || cur.role !== 'assistant') {
-    turns.value.push({ role: 'assistant', content: '', thinking: '' });
+    state.agentTurns.push({ role: 'assistant', content: '', thinking: '' });
   }
-  const a = turns.value[turns.value.length - 1];
+  const a = state.agentTurns[state.agentTurns.length - 1];
   if (text) a.content = text;
   if (thinking) a.thinking = thinking.trim();
   scroll();
 }
 
-// 气泡内显示用：解析出的结果已由结果卡片结构化展示，JSON 原文不再重复显示；
-// 流式过程中一旦开始输出 JSON，也只保留 JSON 之前的说明文字
+// 气泡内显示用：解析出的结果已由结果卡片结构化展示，JSON 原文不再重复显示
 function displayContent(t) {
   const s = String((t && t.content) || '');
   if (!s) return '';
@@ -56,9 +56,9 @@ function displayContent(t) {
     if (m) return (s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length)).trim();
     return s;
   }
-  if (s.trimStart().startsWith('{')) return '';   // 整条消息就是 JSON：流式中先留空，解析完出结果卡片
+  if (s.trimStart().startsWith('{')) return '';
   const first = s.indexOf('{');
-  if (first > 0) return s.slice(0, first).trimEnd();  // 前文 + 正在输出的 JSON：只保留前文
+  if (first > 0) return s.slice(0, first).trimEnd();
   return s;
 }
 
@@ -75,10 +75,12 @@ function tryParse(text) {
         questions,
         notes: String(o.notes || '')
       };
-      const cur = turns.value[turns.value.length - 1];
+      const cur = state.agentTurns[state.agentTurns.length - 1];
       if (cur && cur.role === 'assistant') cur.result = res;
       phase.value = questions.length ? 'asking' : 'done';
       pushProc('解析', `推荐模式 ${MODES[o.mode].label}，问题 ${questions.length} 个`);
+      // 没有问题 → 直接用智能体的优化提示词与推荐模式生成（不再需要「应用并生成」按钮）
+      if (!questions.length) autoGenerate(res);
       return true;
     }
   } catch (e) {}
@@ -89,7 +91,15 @@ async function startTurn(content) {
   if (running.value) return;
   content = String(content || '').trim();
   if (!content) return;   // 空内容：不建气泡、不发起请求
-  turns.value.push({ role: 'user', content });
+  // 首轮才带参考文件；继续对话时只传上次的对话（作为上下文），不传参考/生成的视频
+  const isFirstTurn = state.agentTurns.length === 0;
+  const priorConversation = state.agentTurns
+    .filter(t => t.content && String(t.content).trim())
+    .slice(-14)
+    .map(t => ({ role: t.role, content: t.content }));
+  actions.ensureSession();               // 当前对话 + sessionId
+  state.agentTurns.push({ role: 'user', content });
+  actions.persistConversation();         // 用户消息先落盘
   running.value = true;
   phase.value = 'thinking';
   errMsg.value = '';
@@ -97,9 +107,13 @@ async function startTurn(content) {
   scroll();
 
   const body = {
-    sessionId,
+    sessionId: state.agentSessionId,
     content,
-    refs: state.refs.map(r => ({ name: r.name, kind: r.kind }))
+    // 把配置栏信息同步给智能体（时长 / 分辨率 / 画幅 / 质量 / 步数），它不得再问这些
+    config: `时长 ${state.duration} 秒；分辨率 ${state.resolution}（${state.width}×${state.height}）；画幅比例 ${state.aspectRatio}；生成质量 ${state.quality}（${state.steps} 步）`,
+    ...(isFirstTurn
+      ? { refs: state.refs.map(r => ({ name: r.name, kind: r.kind })) }            // 首轮：带参考
+      : { conversation: [...priorConversation, { role: 'user', content }] })        // 续聊：只带上次对话
   };
   try {
     const resp = await fetch('/api/agent/chat', {
@@ -123,13 +137,13 @@ async function startTurn(content) {
         if (!line) continue;
         let e; try { e = JSON.parse(line); } catch (_) { continue; }
         if (e.type === 'message_start' && e.message && e.message.role === 'assistant') {
-          turns.value.push({ role: 'assistant', content: '', thinking: '' });
+          state.agentTurns.push({ role: 'assistant', content: '', thinking: '' });
           pushProc('思考', '智能体开始输出…');
         } else if (e.type === 'message_update') {
           renderParts(e.assistantMessageEvent && e.assistantMessageEvent.message && e.assistantMessageEvent.message.content);
         } else if (e.type === 'message_end' && e.message && e.message.role === 'assistant') {
           renderParts(e.message.content);
-          if (!gotResult) gotResult = tryParse(turns.value[turns.value.length - 1].content);
+          if (!gotResult) gotResult = tryParse(state.agentTurns[state.agentTurns.length - 1].content);
         } else if (e.type === 'turn_start') {
           pushProc('turn', '开始一轮');
         } else if (e.type === 'turn_end') {
@@ -149,6 +163,7 @@ async function startTurn(content) {
   }
   running.value = false;
   if (phase.value === 'thinking') phase.value = 'done';
+  actions.persistConversation();         // 整轮结束统一落盘（含对话结果）
   scroll();
 }
 
@@ -160,41 +175,59 @@ function sendReply() {
 }
 
 function retry() {
-  const last = turns.value[turns.value.length - 1];
+  const last = state.agentTurns[state.agentTurns.length - 1];
   const q = last && last.role === 'user' ? last.content : (state.prompt || '');
-  turns.value.pop();
+  state.agentTurns.pop();
   startTurn(q);
 }
 
-function applyOnlyPrompt() {
-  const r = currentResult();
-  if (!r) return;
-  if (r.prompt) state.prompt = r.prompt;
-  emit('close');
-  actions.toast('已应用优化后的提示词到输入框');
-}
-function applyAndGenerate() {
-  const r = currentResult();
-  if (!r) return;
-  if (r.prompt) state.prompt = r.prompt;
-  state.mode = r.mode;
-  emit('close');
-  actions.generate();
+function autoGenerate(res) {
+  if (!res) return;
+  state.mode = res.mode || state.mode;
+  pushProc('生成', `按智能体方案直接生成（${MODES[res.mode] ? MODES[res.mode].label : ''}）`);
+  if (res.prompt) {
+    // 锚定当前这条智能体回复：生成结果作为该条消息的一部分显示在对话里
+    const anchor = state.agentTurns[state.agentTurns.length - 1];
+    actions.generate(res.prompt, anchor);
+  } else actions.toast('智能体未给出可用的优化提示词，可直接在下方继续对话');
 }
 function currentResult() {
-  const a = [...turns.value].reverse().find(t => t.role === 'assistant' && t.result);
-  return a ? a.result : null;
+  const arr = state.agentTurns;
+  for (let i = arr.length - 1; i >= 0; i--) {
+    const t = arr[i];
+    if (t.role === 'assistant' && t.result) return t.result;
+  }
+  return null;
 }
-
+// 点击预览 → 放大查看（播放器）；同时同步选中状态
+function openVideo(v) {
+  if (!v || !v.url) return;
+  viewVideo.value = v.url;
+  actions.showResult(v.url, v.meta);
+}
+function onKey(e) { if (e.key === 'Escape' && viewVideo.value) viewVideo.value = ''; }
 // 供父组件（Composer 输入框发送）继续对话
 function sendTurn(content) {
   startTurn(content);
 }
 
 onMounted(() => {
-  startTurn(state.prompt || '');
+  actions.ensureSession();
+  window.addEventListener('keydown', onKey);
+  if (!state.agentTurns.length) {
+    if (state.prompt.trim()) {
+      const v = state.prompt.trim();
+      state.prompt = '';               // 交棒给上方对话线程，不留在底部输入框
+      startTurn(v);
+    }
+  } else {
+    pushProc('restore', `已复原该对话（${state.agentTurns.length} 条消息）`);
+    if (currentResult()) phase.value = 'done';   // 复原到已出方案的对话
+  }
+  scroll();                                      // 加载/还原后直接定位到对话最底部
+  setTimeout(scroll, 150);                       // 视频等元素加载后再次落到最底
 });
-onBeforeUnmount(() => {});
+onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); });
 
 defineExpose({ running, sendTurn });
 </script>
@@ -213,7 +246,7 @@ defineExpose({ running, sendTurn });
 
     <!-- 对话区（ChatGPT 式，实时流式显示） -->
     <div ref="bodyEl" class="agent-body">
-      <div v-for="(t, i) in turns" :key="i" class="msg">
+      <div v-for="(t, i) in state.agentTurns" :key="i" class="msg">
         <!-- 用户消息：右对齐（ChatGPT 风格）；空内容不渲染，避免空白气泡 -->
         <div v-if="t.role === 'user' && t.content.trim()" class="msg-user">
           <div class="bubble user">{{ t.content }}</div>
@@ -228,18 +261,9 @@ defineExpose({ running, sendTurn });
               </details>
             </div>
             <div v-if="displayContent(t)" class="bubble ai">{{ displayContent(t) }}</div>
-            <!-- 尚无可见内容且仍在运行：显示 loading 图标；结束后仍无内容（纯 JSON）则不渲染，不出现空白气泡 -->
-            <div v-else-if="running.value && i === turns.length - 1" class="bubble ai ai-loading">
-              <NSpin size="small" /><span>思考中…</span>
-            </div>
 
             <!-- 结果卡片 -->
             <div v-if="t.result" class="result-card">
-              <div class="rc-row">
-                <span class="rc-label">推荐模式</span>
-                <n-tag size="small" :bordered="false" type="info">{{ MODES[t.result.mode].dit }} · {{ MODES[t.result.mode].label }}</n-tag>
-                <span class="rc-task">{{ t.result.mode }}（{{ MODES[t.result.mode].task }}）</span>
-              </div>
               <div class="rc-row">
                 <span class="rc-label">优化后提示词</span>
                 <div class="rc-prompt">{{ t.result.prompt }}</div>
@@ -252,45 +276,70 @@ defineExpose({ running, sendTurn });
               </div>
               <div v-if="t.result.notes" class="rc-notes">{{ t.result.notes }}</div>
             </div>
+
+            <!-- 生成结果视频：100px 高的小预览，点击放大查看/播放 -->
+            <div
+              v-if="t.video"
+              class="gen-item"
+              :class="{ active: state.resultVideoUrl === t.video.url }"
+              :title="'点击放大查看 ▶ ' + t.video.meta"
+              @click="openVideo(t.video)"
+            >
+              <video :src="t.video.url" playsinline preload="metadata" muted class="gen-video"></video>
+              <span class="gen-play">▶</span>
+              <div class="gen-meta">{{ t.video.meta }}</div>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- 执行过程（实时显示在对话流下方） -->
-      <div v-if="running.value || procs.length" class="proc">
-        <span class="proc-title">执行过程</span>
-        <span v-if="running.value" class="proc-spin"><NSpin size="small" /> 分析中…</span>
-        <div class="proc-chips">
-          <span v-for="(p, i) in procs" :key="i" class="chip">{{ p.text }}</span>
-        </div>
+      <div v-if="errMsg" class="agent-err">⚠️ {{ errMsg }}</div>
+
+      <!-- 生成进度：SSE 实时状态（不占结果堆） -->
+      <div v-if="state.generating" class="gen-running">
+        <span>正在生成视频{{ state.progressText ? ' · ' + state.progressText : '…' }}</span>
       </div>
 
-      <div v-if="errMsg" class="agent-err">⚠️ {{ errMsg }}</div>
+      <!-- 高质量生成的确认：写在聊天里（前端显示，不落库） -->
+      <div v-if="state.pendingConfirm" class="confirm-card">
+        <div class="confirm-body">
+          质量档位「{{ state.quality }}」为 {{ state.steps }} 步（高于默认 5 步），生成会更慢、更耗资源。确认生成吗？
+        </div>
+        <div class="confirm-btns">
+          <n-button size="small" type="primary" @click="actions.confirmGenerate(true)">确认生成</n-button>
+          <n-button size="small" quaternary @click="actions.confirmGenerate(false)">取消</n-button>
+        </div>
+      </div>
     </div>
 
-    <!-- 底部操作区：澄清提问输入 / 应用按钮 / 重试 -->
+    <!-- 底部操作区：动作按钮 + 常驻「继续对话」输入框，对话在线程上面接着 -->
     <div class="agent-foot">
-      <template v-if="phase === 'asking'">
-        <div class="ask-box">
-          <n-input v-model:value="reply" type="textarea" :autosize="{ minRows: 1, maxRows: 3 }"
-            placeholder="回答智能体的澄清问题，或补充你的想法…" @keydown.enter.exact.prevent="sendReply" />
-          <n-button type="primary" :disabled="!reply.trim() || running.value" class="ask-send" @click="sendReply">
-            <n-icon :size="16"><SendOutline /></n-icon>
-          </n-button>
-        </div>
-      </template>
-      <template v-else-if="phase === 'done' && currentResult()">
-        <div class="done-btns">
-          <n-button size="small" quaternary @click="applyOnlyPrompt">仅应用提示词</n-button>
-          <n-button size="small" type="primary" @click="applyAndGenerate">
-            <n-icon :size="15" style="margin-right:4px"><CheckmarkOutline /></n-icon>应用并生成
-          </n-button>
-        </div>
-      </template>
-      <template v-else-if="phase === 'error'">
-        <n-button size="small" type="primary" @click="retry">重试</n-button>
-      </template>
-      <span v-else-if="phase === 'thinking'" class="foot-hint">智能体正在分析，请稍候…</span>
+      <div class="foot-actions">
+        <template v-if="phase === 'asking' && currentResult()">
+          <span class="ask-hint">✋ 有 {{ (currentResult().questions || []).length }} 个澄清问题待回答，也可直接接着说</span>
+        </template>
+        <template v-else-if="phase === 'error'">
+          <n-button size="small" type="primary" @click="retry">重试</n-button>
+        </template>
+        <span v-else-if="running" class="foot-hint">分析中…</span>
+        <span v-else-if="state.generating" class="foot-hint">正在生成视频…</span>
+      </div>
+      <div class="ask-box">
+        <n-input ref="replyInputEl" v-model:value="reply" type="textarea" :autosize="{ minRows: 1, maxRows: 3 }"
+          :placeholder="phase === 'asking' ? '回答智能体的澄清问题，或补充你的想法…' : '继续与智能体对话（回车发送）…'"
+          :disabled="running" @keydown.enter.exact.prevent="sendReply" />
+        <n-button type="primary" :disabled="!reply.trim() || running" class="ask-send" @click="sendReply">
+          <n-icon :size="16"><SendOutline /></n-icon>
+        </n-button>
+      </div>
+    </div>
+
+    <!-- 视频放大查看（100px 预览点击后全屏播放） -->
+    <div v-if="viewVideo" class="video-modal" @click.self="viewVideo = ''">
+      <div class="video-modal-box">
+        <video :src="viewVideo" controls autoplay playsinline class="video-modal-video"></video>
+        <button class="video-modal-close" title="关闭 (Esc)" @click="viewVideo = ''">✕</button>
+      </div>
     </div>
   </div>
 </template>
@@ -364,8 +413,49 @@ defineExpose({ running, sendTurn });
 
 .agent-foot {
   flex: 0 0 auto; padding: 10px 14px; border-top: 1px solid #262931;
-  display: flex; align-items: center; justify-content: center; min-height: 48px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-height: 48px;
 }
+.foot-actions {
+  width: 100%; display: flex; align-items: center; justify-content: center; min-height: 20px;
+}
+.ask-hint { font-size: 12px; color: #38bdf8; }
+.gen-running { font-size: 12px; color: #38bdf8; }
+.confirm-card {
+  background: #14171d; border: 1px solid #2a3140; border-radius: 10px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.confirm-body { font-size: 13px; color: #dfe1e6; line-height: 1.6; }
+.confirm-btns { display: flex; gap: 10px; }
+.gen-results { display: flex; flex-direction: column; gap: 10px; }
+.gen-title { font-size: 11px; color: #565b66; }
+.gen-item {
+  position: relative;
+  background: #10131a; border: 1px solid #232c3f; border-radius: 10px; padding: 8px; cursor: pointer;
+}
+.gen-item.active { border-color: #38bdf8; }
+.gen-video {
+  width: 100%; max-height: 100px;                 /* 小预览：最大高度 100px，避免占用画面过大 */
+  border-radius: 6px; background: #000; display: block;
+  object-fit: contain; cursor: zoom-in;
+}
+.gen-play {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  font-size: 24px; color: rgba(255,255,255,.9); text-shadow: 0 1px 5px rgba(0,0,0,.7);
+  pointer-events: none;
+}
+.gen-meta { font-size: 11px; color: #7d838f; margin-top: 6px; word-break: break-all; }
+.video-modal {
+  position: fixed; inset: 0; z-index: 1000;
+  background: rgba(0,0,0,.82); display: flex; align-items: center; justify-content: center;
+}
+.video-modal-box { position: relative; width: min(900px, 94vw); }
+.video-modal-video { width: 100%; max-height: 86vh; border-radius: 10px; background: #000; display: block; }
+.video-modal-close {
+  position: absolute; top: -40px; right: 0; width: 32px; height: 32px;
+  border: none; border-radius: 8px; background: rgba(255,255,255,.14); color: #fff;
+  font-size: 14px; cursor: pointer;
+}
+.video-modal-close:hover { background: rgba(255,255,255,.28); }
 .ask-box { display: flex; align-items: flex-end; gap: 8px; width: 100%; }
 .ask-box :deep(.n-input) { flex: 1; }
 .ask-send { flex: 0 0 auto; }

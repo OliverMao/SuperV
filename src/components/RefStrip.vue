@@ -4,12 +4,13 @@ import { state, actions, getters } from '../store.js';
 
 <template>
   <div v-if="getters.hasRefs()" class="ref-strip">
-    <div v-for="(ref, i) in state.refs" :key="ref.url" class="ref-card">
+    <div v-for="(ref, i) in state.refs" :key="i" class="ref-card" :class="{ restored: ref.restored }">
       <span class="badge">{{ i + 1 }}</span>
       <button type="button" class="rm" @click="actions.removeRef(i)" title="移除">×</button>
-      <img v-if="ref.kind === 'image'" :src="ref.url" alt="" />
-      <video v-else-if="ref.kind === 'video'" :src="ref.url" muted preload="metadata"></video>
-      <div v-else class="audio-thumb">🎵</div>
+      <img v-if="ref.kind === 'image' && ref.url" :src="ref.url" alt="" />
+      <video v-else-if="ref.kind === 'video' && ref.url" :src="ref.url" muted preload="metadata"></video>
+      <div v-else-if="ref.kind === 'audio' && ref.url" class="audio-thumb">🎵</div>
+      <div v-else class="ph-thumb" :title="ref.name + '（已复原，需重新上传）'">{{ ref.name }}</div>
     </div>
   </div>
 </template>
@@ -29,6 +30,14 @@ import { state, actions, getters } from '../store.js';
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
   font-size: 20px; background: linear-gradient(135deg, #6a5acd, #3b82f6);
 }
+.ph-thumb {
+  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  padding: 4px; box-sizing: border-box;
+  font-size: 8px; line-height: 1.2; color: #9aa0ab; text-align: center;
+  background: repeating-linear-gradient(45deg, #23262f, #23262f 6px, #1c1f27 6px, #1c1f27 12px);
+  word-break: break-all; overflow: hidden;
+}
+.ref-card.restored { outline: 1px dashed #3a4050; }
 .badge {
   position: absolute; top: 2px; left: 2px; z-index: 2;
   background: rgba(0,0,0,.6); color: #fff; border-radius: 4px;

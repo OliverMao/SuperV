@@ -16,8 +16,8 @@ export default defineConfig({
         target: 'http://10.127.48.252:32465',
         changeOrigin: true
       },
-      // pi 智能体接口转发到 server.js（npm run dev 一并启动）
-      '/api/agent': {
+      // 后端 REST/SSE 接口（智能体、视频生成、历史对话）→ server/ 后端
+      '/api': {
         target: 'http://localhost:8090',
         changeOrigin: true
       }

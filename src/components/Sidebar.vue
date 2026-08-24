@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, computed, nextTick } from 'vue';
 import {
   NButton, NIcon, NInput, NTooltip, NTag
 } from 'naive-ui';
@@ -7,12 +7,16 @@ import {
   HomeOutline, SparklesOutline, CubeOutline, AppsOutline, TimeOutline,
   NotificationsOffOutline, EllipsisHorizontalOutline, SearchOutline,
   AddOutline, GridOutline, EllipseOutline, TrendingUpOutline,
-  ShareSocialOutline, CreateOutline, HelpBuoyOutline, ChevronForwardOutline
+  ShareSocialOutline, CreateOutline, HelpBuoyOutline, ChevronForwardOutline,
+  PencilOutline, TrashOutline
 } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
 
 const searchText = ref('');
 const collapsed = ref(false); // 左侧第二列（面板）折叠
+const editingId = ref(null);  // 正在重命名的对话 id
+const editText = ref('');
+const editInputEl = ref(null);
 
 // 深色背景图标配色规范
 const ICON = {
@@ -38,6 +42,47 @@ function railClick(item) {
   if (item.fn === 'create') { state.view = 'create'; actions.toast('创作'); }
   else if (item.fn === 'goHistory') actions.goHistory();
   else actions.toast(`「${item.label}」栏目暂未开放`);
+}
+
+// ---- 历史对话列表 ----
+const filteredConvs = computed(() => {
+  const kw = searchText.value.trim().toLowerCase();
+  if (!kw) return state.conversations;
+  return state.conversations.filter(c =>
+    (c.title || '').toLowerCase().includes(kw) ||
+    (c.prompt || '').toLowerCase().includes(kw)
+  );
+});
+function timeAgo(ts) {
+  if (!ts) return '';
+  const d = Date.now() - ts;
+  const m = Math.floor(d / 60000);
+  if (m < 1) return '刚刚';
+  if (m < 60) return m + ' 分钟前';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + ' 小时前';
+  const day = Math.floor(h / 24);
+  if (day < 30) return day + ' 天前';
+  return new Date(ts).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+}
+function openConv(id) { actions.openConversation(id); }
+function startEdit(c) {
+  editingId.value = c.id;
+  editText.value = c.title;
+  nextTick(() => { if (editInputEl.value) { editInputEl.value.focus(); } });
+}
+function commitEdit(c) {
+  if (editingId.value !== c.id) return;
+  editingId.value = null;
+  actions.renameConversation(c.id, editText.value);
+}
+function removeConv(c) {
+  if (window.confirm(`删除对话「${c.title || '未命名'}」？该操作不可恢复。`)) {
+    actions.deleteConversation(c.id);
+  }
+}
+function clearAll() {
+  if (window.confirm('确定清空全部历史对话？')) actions.clearConversations();
 }
 </script>
 
@@ -84,9 +129,8 @@ function railClick(item) {
       </div>
 
       <n-input
-        v-model:value="searchText" placeholder="搜索"
+        v-model:value="searchText" placeholder="搜索对话 / 提示词"
         size="small" :bordered="true"
-        @focus="actions.toast('搜索暂未开放')"
       >
         <template #prefix><n-icon :size="14" :color="ICON.panel"><SearchOutline /></n-icon></template>
       </n-input>
@@ -96,11 +140,39 @@ function railClick(item) {
         新对话
       </n-button>
 
-      <div class="proj-list">
-        <div class="proj-item active" @click="actions.newChat()">
-          <n-icon :size="14" :color="ICON.navActive"><EllipseOutline /></n-icon>
-          <span>未命名项目</span>
-          <n-tag size="tiny" round :bordered="false" type="info" class="proj-tag">当前</n-tag>
+      <!-- 历史对话列表（点击复原） -->
+      <div class="history-head">
+        <span class="hh-title">历史记录</span>
+        <n-tag v-if="state.conversations.length" size="tiny" round :bordered="false" type="info">{{ state.conversations.length }}</n-tag>
+        <span v-if="state.conversations.length" class="hh-clear" @click="clearAll" title="清空全部">清空</span>
+      </div>
+      <div class="conv-list">
+        <div v-if="!filteredConvs.length" class="conv-empty">暂无历史对话，点击「新对话」开始</div>
+        <div
+          v-for="c in filteredConvs"
+          :key="c.id"
+          class="conv-item"
+          :class="{ active: c.id === state.convId, editing: editingId === c.id }"
+          @click="editingId === c.id ? null : openConv(c.id)"
+        >
+          <div class="conv-main">
+            <template v-if="editingId === c.id">
+              <n-input
+                ref="editInputEl" v-model:value="editText" size="tiny"
+                class="conv-edit" @click.stop
+                @keydown.enter.prevent="commitEdit(c)" @keydown.esc.prevent="editingId = null"
+                @blur="commitEdit(c)"
+              />
+            </template>
+            <template v-else>
+              <div class="conv-title" :title="c.prompt || c.title">{{ c.title }}</div>
+              <div class="conv-sub">{{ timeAgo(c.updatedAt) }} · {{ c.results.length }} 作品{{ c.turns.length ? ' · ' + c.turns.length + ' 条对话' : '' }}</div>
+            </template>
+          </div>
+          <div class="conv-actions" @click.stop>
+            <span class="ca-btn" title="重命名" @click="startEdit(c)"><n-icon :size="12"><PencilOutline /></n-icon></span>
+            <span class="ca-btn del" title="删除" @click="removeConv(c)"><n-icon :size="12"><TrashOutline /></n-icon></span>
+          </div>
         </div>
       </div>
 
@@ -108,7 +180,7 @@ function railClick(item) {
         <div class="pb-row" @click="actions.toast('4.0 升级说明')"><n-icon :size="14" :color="ICON.panel"><TrendingUpOutline /></n-icon><span>4.0 升级</span></div>
         <div class="pb-row" @click="actions.toast('分享')"><n-icon :size="14" :color="ICON.panel"><ShareSocialOutline /></n-icon><span>分享</span></div>
         <div class="pb-row" @click="actions.toast('反馈')"><n-icon :size="14" :color="ICON.panel"><CreateOutline /></n-icon><span>反馈</span></div>
-        <div class="pb-row" @click="actions.toast('帮助：输入想法 → 选择模式/参数 → 点击 ↑ 生成')"><n-icon :size="14" :color="ICON.panel"><HelpBuoyOutline /></n-icon><span>帮助</span></div>
+        <div class="pb-row" @click="actions.toast('帮助：输入想法 → 选择模式/参数 → 点击 ↑ 生成；点击左侧对话可复原历史')"><n-icon :size="14" :color="ICON.panel"><HelpBuoyOutline /></n-icon><span>帮助</span></div>
       </div>
     </div>
 
@@ -141,7 +213,7 @@ function railClick(item) {
   width: 212px; flex: 0 0 212px;
   display: flex; flex-direction: column;
   padding: 16px 12px 12px;
-  overflow-y: auto;
+  overflow: hidden;
   transition: width .2s ease, flex-basis .2s ease, padding .2s ease, opacity .2s ease;
   white-space: nowrap;
 }
@@ -169,16 +241,51 @@ function railClick(item) {
 .pt-fold:hover { color: #38bdf8; }
 
 .new-chat { margin: 10px 0; }
-.proj-list { display: flex; flex-direction: column; gap: 2px; }
-.proj-item {
+
+/* 历史对话 */
+.history-head {
   display: flex; align-items: center; gap: 8px;
-  padding: 8px 10px; border-radius: 8px;
-  font-size: 12px; color: #9aa0ab; cursor: pointer;
-  transition: background .15s, color .15s;
+  padding: 2px 4px 8px;
+  font-size: 12px; font-weight: 600; color: #8a909c;
 }
-.proj-item:hover { background: #171a21; color: #e6e8ec; }
-.proj-item.active { background: #1a1d26; color: #f2f3f5; }
-.proj-tag { margin-left: auto; }
+.hh-clear { margin-left: auto; font-size: 11px; font-weight: 400; color: #5d636f; cursor: pointer; }
+.hh-clear:hover { color: #f87171; }
+.conv-list {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+  padding-right: 2px;
+  scrollbar-width: thin; scrollbar-color: #3a4050 transparent;
+}
+.conv-list::-webkit-scrollbar { width: 5px; }
+.conv-list::-webkit-scrollbar-thumb { background: #3a4050; border-radius: 3px; }
+.conv-empty { padding: 18px 8px; font-size: 11px; color: #565b66; text-align: center; }
+.conv-item {
+  display: flex; align-items: center; gap: 4px;
+  padding: 8px 8px; border-radius: 8px;
+  cursor: pointer;
+  transition: background .15s;
+}
+.conv-item:hover { background: #171a21; }
+.conv-item.active { background: #1a1d26; box-shadow: inset 2px 0 0 #38bdf8; }
+.conv-main { flex: 1 1 auto; min-width: 0; }
+.conv-title {
+  font-size: 12px; color: #d7dae0; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.conv-item.active .conv-title { color: #f2f3f5; }
+.conv-sub { font-size: 10px; color: #5d636f; margin-top: 2px; }
+.conv-edit { --n-height: 26px !important; }
+.conv-actions {
+  flex: 0 0 auto; display: flex; gap: 2px; opacity: 0;
+  transition: opacity .12s;
+}
+.conv-item:hover .conv-actions { opacity: 1; }
+.ca-btn {
+  width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+  border-radius: 5px; color: #6a707c; cursor: pointer;
+}
+.ca-btn:hover { background: #22252d; color: #dfe2e8; }
+.ca-btn.del:hover { background: rgba(220,60,60,.18); color: #f87171; }
 
 .panel-bottom {
   margin-top: auto; padding-top: 10px;

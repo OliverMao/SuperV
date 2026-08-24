@@ -22,6 +22,8 @@ const agentModeOptions = [
 ];
 function onAgentModeSelect(k) { actions.setAgentMode(k); }
 const isAgentActive = (k) => k === state.agentMode;
+// 已开始的对话锁定模式：智能体的就是智能体的，不能中途切换
+const conversationStarted = computed(() => state.agentTurns.length > 0 || state.history.length > 0);
 
 function onSend() {
   if (state.agentMode === 'agent') {
@@ -107,7 +109,7 @@ function withCheck(option, isActive) {
       <AgentPanel ref="agentPanelRef" @close="state.agentActive = false" />
     </div>
 
-    <!-- 底部输入区：Agent 对话展开时整体隐藏，点左侧「新对话」或关闭对话后恢复 -->
+    <!-- 参考条 + 主输入条：仅非智能体对话展开时显示（智能体对话用面板自己的输入框继续） -->
     <template v-if="!state.agentActive">
       <RefStrip />
 
@@ -146,15 +148,15 @@ function withCheck(option, isActive) {
           <n-icon v-else :size="18" color="#9aa0ab"><ArrowUpOutline /></n-icon>
         </n-button>
       </div>
+    </template>
 
-      <!-- 工具栏（输入条正下方，左对齐） -->
-      <div class="toolbar">
-      <n-dropdown :options="agentModeOptions" trigger="click" placement="top-start" @select="onAgentModeSelect" :render-label="o => withCheck(o, isAgentActive)">
-        <n-button quaternary size="small" class="tool-btn">
+    <!-- 配置栏：智能体对话展开时也保持可用（可中途改步数/质量/分辨率/时长，并同步给智能体） -->
+    <div class="toolbar" :class="{ 'toolbar-under-agent': state.agentActive }">      <n-dropdown :options="agentModeOptions" trigger="click" placement="top-start" :disabled="conversationStarted" @select="onAgentModeSelect" :render-label="o => withCheck(o, isAgentActive)">
+        <n-button quaternary size="small" class="tool-btn" :class="{ 'tool-locked': conversationStarted }" :title="conversationStarted ? '对话已开始，模式不可更改（智能体的就是智能体的）' : '选择 Agent / Manual 模式'">
           <n-icon :size="14" color="#38bdf8"><SparklesOutline /></n-icon>
           <span class="tool-name">模式</span>
           <b class="tool-val">{{ state.agentMode === 'agent' ? 'Agent' : 'Manual' }}</b>
-          <span class="tool-arrow">▾</span>
+          <span class="tool-arrow" v-if="!conversationStarted">▾</span>
         </n-button>
       </n-dropdown>
 
@@ -197,7 +199,13 @@ function withCheck(option, isActive) {
         参考 {{ state.refs.length }}
       </n-tag>
     </div>
-    </template>
+
+    <!-- 手动模式下的高质量生成确认（非弹窗，写在界面里） -->
+    <div v-if="state.pendingConfirm && !state.agentActive" class="manual-confirm">
+      <span>质量「{{ state.quality }}」为 {{ state.steps }} 步，确认生成？</span>
+      <n-button size="small" type="primary" @click="actions.confirmGenerate(true)">确认</n-button>
+      <n-button size="small" quaternary @click="actions.confirmGenerate(false)">取消</n-button>
+    </div>
 
     <input ref="fileInput" type="file" class="hidden-input" :accept="'image/*,video/*,audio/*'" multiple @change="onFileChange" />
   </div>
@@ -267,11 +275,22 @@ function withCheck(option, isActive) {
   display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
   padding: 8px 6px 0;
 }
+.toolbar-under-agent {
+  flex: 0 0 auto;
+  padding: 10px 6px 2px;
+  border-top: 1px solid #262931;
+}
+.manual-confirm {
+  width: min(680px, 100%);
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 6px 0; font-size: 12px; color: #dfe1e6;
+}
 .tool-btn { color: #7d838f; }
 .tool-btn :deep(.n-button__content) { gap: 6px; }
 .tool-name { font-size: 12px; color: #9aa0ab; }
 .tool-val { font-size: 12px; color: #6a707c; font-weight: 600; }
 .tool-arrow { font-size: 10px; color: #6a707c; }
+.tool-locked { cursor: default; opacity: .55; }
 .tool-chip {
   display: inline-flex; align-items: center; gap: 6px;
   height: 28px; padding: 0 10px; box-sizing: border-box;
