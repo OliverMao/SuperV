@@ -9,6 +9,7 @@ import { videoGenerate, serveVideoResult } from './video.js';
 import {
   listConversations, upsertConversation, deleteConversation, clearConversations
 } from './conversations.js';
+import { listAssets, createAsset, deleteAsset } from './assets.js';
 
 // ---------- 路由 ----------
 const server = http.createServer(async (req, res) => {
@@ -28,6 +29,18 @@ const server = http.createServer(async (req, res) => {
     if (url === '/api/video/generate' && method === 'POST') return videoGenerate(req, res);
     if (url.startsWith('/api/video/result/')) {
       return serveVideoResult(req, res, url.slice('/api/video/result/'.length));
+    }
+
+    // 资产（独立于对话的资产库：删除对话不影响资产；删除资产不影响对话内视频播放）
+    //   GET    /api/assets       → 列出全部资产
+    //   POST   /api/assets       → 生成成功后登记一条资产（同 URL 幂等更新）
+    //   DELETE /api/assets/:id   → 移除资产记录（保留 mp4 文件）
+    if (url === '/api/assets' && method === 'GET') return listAssets(req, res);
+    if (url === '/api/assets' && method === 'POST') return createAsset(req, res);
+    if (url.startsWith('/api/assets/')) {
+      const id = decodeURIComponent(url.slice('/api/assets/'.length));
+      if (id && method === 'DELETE') return deleteAsset(req, res, id);
+      return sendJson(res, 405, { error: 'Method Not Allowed' });
     }
 
     // 历史对话（后端 JSON 持久化，唯一数据源）

@@ -15,7 +15,11 @@ const MODE_WHITELIST = ['t2va', 'first_frame', 'first_last', 'image', 'image_aud
 const KIND_WHITELIST = ['image', 'video', 'audio'];
 
 const num = (v, d, min, max) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
-const str = (v, d, max) => { const s = String(v == null ? '' : v); return s.slice(0, max); };
+// v 为 null/undefined/空串 时返回默认值 d，否则返回截断后的 v（注意：必须使用默认值，否则空字段会变成空串）
+const str = (v, d, max) => {
+  const s = (v == null || v === '') ? (d == null ? '' : String(d)) : String(v);
+  return s.slice(0, max);
+};
 
 // 入库前消毒：字段白名单 + 长度/数量上限，防止脏数据/超大请求撑爆磁盘
 export function sanitizeConv(raw) {
@@ -44,7 +48,7 @@ export function sanitizeConv(raw) {
       audioFlowShift: num(p.audioFlowShift, 3, 0, 200)
     },
     refs: Array.isArray(raw.refs)
-      ? raw.refs.slice(0, 12).map(r => ({
+      ? raw.refs.slice(0, 15).map(r => ({
           name: str(r && r.name, '', 200),
           kind: KIND_WHITELIST.includes(r && r.kind) ? r.kind : 'image'
         }))

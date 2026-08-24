@@ -12,6 +12,18 @@ const procs = ref([]);        // 过程事件（执行过程展示，临时）
 const running = ref(false);
 const phase = ref('idle');    // idle|thinking|asking|done|error
 const errMsg = ref('');
+// 智能体方向的 loading 气泡：用户刚发送、还没等到真实回答产出时显示；
+// 一旦智能体开始输出内容（或给出结果卡片），loading 消失、被真正回答替换
+const showLoading = computed(() => {
+  if (!running.value) return false;
+  const arr = state.agentTurns;
+  for (let i = arr.length - 1; i >= 0; i--) {
+    const t = arr[i];
+    if (t.role === 'assistant' && (String(t.content || '').trim() || t.result)) return false;  // 已有真实回答
+    if (t.role === 'user') return true;                                                        // 最新用户消息后面还没有回答
+  }
+  return false;
+});
 const reply = ref('');
 const replyInputEl = ref(null);
 const bodyEl = ref(null);
@@ -112,9 +124,10 @@ async function startTurn(content) {
     content,
     // 把配置栏信息同步给智能体（时长 / 分辨率 / 画幅 / 质量 / 步数），它不得再问这些
     config: `时长 ${state.duration} 秒；分辨率 ${state.resolution}（${state.width}×${state.height}）；画幅比例 ${state.aspectRatio}；生成质量 ${state.quality}（${state.steps} 步）`,
-    ...(isFirstTurn
-      ? { refs: state.refs.map(r => ({ name: r.name, kind: r.kind })) }            // 首轮：带参考
-      : { conversation: [...priorConversation, { role: 'user', content }] })        // 续聊：只带上次对话
+    // 每轮都带上当前参考（名称/类型，不含文件），便于中途纠正模式意图（如「不是首图，是角色参考」）
+    refs: state.refs.map(r => ({ name: r.name, kind: r.kind })),
+    // 首轮不重复带历史；续聊带上上次对话
+    ...(isFirstTurn ? {} : { conversation: [...priorConversation, { role: 'user', content }] })
   };
   try {
     const resp = await fetch('/api/agent/chat', {
@@ -294,6 +307,16 @@ defineExpose({ running, sendTurn });
         </div>
       </div>
 
+      <!-- 智能体方向的加载气泡：用户发送后、回答产出前显示，回答开始/完成后消失 -->
+      <div v-if="showLoading" class="msg msg-ai">
+        <div class="ai-box">
+          <div class="bubble ai bubble-ai-loading">
+            <span class="ldot"></span><span class="ldot"></span><span class="ldot"></span>
+            <span class="loading-text">导演思考中…</span>
+          </div>
+        </div>
+      </div>
+
       <div v-if="errMsg" class="agent-err">⚠️ {{ errMsg }}</div>
 
       <!-- 生成进度：SSE 实时状态（不占结果堆） -->
@@ -378,9 +401,20 @@ defineExpose({ running, sendTurn });
 }
 .bubble.user { background: #274a78; border: 1px solid #3461a0; border-top-right-radius: 3px; }
 .bubble.ai { background: #171a21; border: 1px solid #23262f; border-top-left-radius: 3px; }
-.bubble.ai-loading {
+.bubble-ai-loading {
   display: inline-flex; align-items: center; gap: 8px;
   font-size: 12px; color: #7d838f; min-height: 34px;
+}
+.loading-text { font-size: 12px; color: #7d838f; }
+.ldot {
+  width: 6px; height: 6px; border-radius: 50%; background: #38bdf8; opacity: .45;
+  animation: ldot 1.2s ease-in-out infinite;
+}
+.ldot:nth-child(2) { animation-delay: .15s; }
+.ldot:nth-child(3) { animation-delay: .3s; }
+@keyframes ldot {
+  0%, 80%, 100% { transform: translateY(0); opacity: .4; }
+  40% { transform: translateY(-5px); opacity: 1; }
 }
 .ai-box { display: flex; flex-direction: column; align-items: flex-start; max-width: 760px; }
 

@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, nextTick } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
 import {
   NButton, NIcon, NInput, NTooltip, NTag
 } from 'naive-ui';
@@ -17,6 +18,9 @@ const editingId = ref(null);  // 正在重命名的对话 id
 const editText = ref('');
 const editInputEl = ref(null);
 
+const router = useRouter();
+const route = useRoute();
+
 // 深色背景图标配色规范
 const ICON = {
   nav: '#9aa0ab',        // 未激活导航（保证深底可读）
@@ -25,10 +29,10 @@ const ICON = {
   panel: '#8a909c'       // 面板次级
 };
 
-// 细图标列
+// 细图标列（fn 对应路由跳转；无 fn 为占位/未开放）
 const railTop = [
   { icon: SparklesOutline, label: '生成', fn: 'create' },
-  { icon: CubeOutline, label: '资产', fn: 'goHistory' },
+  { icon: CubeOutline, label: '资产', fn: 'assets' },
   { icon: AppsOutline, label: '应用', fn: 'discover' }
 ];
 const railBottom = [
@@ -37,9 +41,14 @@ const railBottom = [
   { icon: '30', label: '30天' },
   { icon: EllipsisHorizontalOutline, label: '更多' }
 ];
+// 当前激活导航：由路由器路径决定（#/ → 生成；#/assets → 资产）
+const activeNav = computed(() => route.path.startsWith('/assets') ? 'assets' : 'create');
+function isNavActive(fn) { return fn === activeNav.value; }
+// 「开始创作」宽面板只在对话（创作）页显示；资产页仅保留细图标栏
+const isAssets = computed(() => route.path.startsWith('/assets'));
 function railClick(item) {
-  if (item.fn === 'create') { state.view = 'create'; actions.toast('创作'); }
-  else if (item.fn === 'goHistory') actions.goHistory();
+  if (item.fn === 'create') { router.push('/'); actions.toast('开始创作'); }
+  else if (item.fn === 'assets') { router.push('/assets'); }
   else actions.toast(`「${item.label}」栏目暂未开放`);
 }
 
@@ -87,13 +96,13 @@ function clearAll() {
           <n-button
             quaternary circle size="large"
             class="rail-btn"
-            :class="{ active: i === 0 && state.view === 'create' }"
+            :class="{ active: isNavActive(it.fn) }"
             @click="railClick(it)"
           >
-            <n-icon v-if="it.icon !== 'O'" :size="19" :color="(i === 0 && state.view === 'create') ? ICON.navActive : ICON.nav">
+            <n-icon v-if="it.icon !== 'O'" :size="19" :color="isNavActive(it.fn) ? ICON.navActive : ICON.nav">
               <component :is="it.icon" />
             </n-icon>
-            <span v-else class="rail-text" :style="{ color: (i === 0 && state.view === 'create') ? ICON.navActive : ICON.nav }">O</span>
+            <span v-else class="rail-text" :style="{ color: isNavActive(it.fn) ? ICON.navActive : ICON.nav }">O</span>
           </n-button>
         </template>
         {{ it.label }}
@@ -112,8 +121,8 @@ function clearAll() {
       </n-tooltip>
     </div>
 
-    <!-- 宽面板 -->
-    <div class="side-panel" :class="{ collapsed }">
+    <!-- 宽面板（仅对话/创作页显示：新对话 + 历史记录） -->
+    <div v-if="!isAssets" class="side-panel" :class="{ collapsed }">
       <div class="panel-title">
         <n-icon :size="16" :color="ICON.navActive"><SparklesOutline /></n-icon>
         <span>开始创作</span>
@@ -169,8 +178,8 @@ function clearAll() {
       </div>
     </div>
 
-    <!-- 折叠后展开按钮 -->
-    <div v-if="collapsed" class="panel-expand" title="展开面板" @click="collapsed = false">
+    <!-- 折叠后展开按钮（仅对话/创作页） -->
+    <div v-if="!isAssets && collapsed" class="panel-expand" title="展开面板" @click="collapsed = false">
       <n-icon :size="14" :color="ICON.nav"><ChevronForwardOutline /></n-icon>
     </div>
   </div>

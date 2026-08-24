@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { MODES, MODE_ORDER, RESOLUTIONS, QUALITIES, ASPECTS, computeSize } from './config.js';
+import { MODES, MODE_ORDER, RESOLUTIONS, QUALITIES, ASPECTS, computeSize, REF_LIMITS } from './config.js';
 import { message } from './naive.js';
 
 // ===== 历史对话：后端（server/）为唯一数据源 =====
@@ -137,7 +137,7 @@ export const getters = {
   modeOptions: () => MODE_ORDER.map(k => ({ value: k, ...MODES[k] })),
   resolutionOptions: () => Object.keys(RESOLUTIONS).map(k => ({ value: k, label: k })),
   aspectOptions: () => Object.keys(ASPECTS).map(k => ({ value: k, short: ASPECTS[k].short, label: ASPECTS[k].label })),
-  qualityOptions: () => Object.keys(QUALITIES).map(k => ({ value: k, label: `${k}·${QUALITIES[k]}步` })),
+  qualityOptions: () => Object.keys(QUALITIES).map(k => ({ value: k, label: `${k}` })),
   durationOptions: () => [4, 5, 10, 15]
 };
 
@@ -269,7 +269,6 @@ export const actions = {
     if (c.mode && MODES[c.mode]) state.mode = c.mode;
     state.view = 'create';
     if (state.history.length) actions.showResult(state.history[0].url, state.history[0].meta);
-    message.success('已复原对话（' + (c.title || '未命名') + '）');
   },
   renameConversation(id, title) {
     const c = state.conversations.find(x => x.id === id);
@@ -380,13 +379,17 @@ export const actions = {
       state.refs = [];
     }
     // 自动识别模式：不再按当前模式过滤，三种参考类型都收，随后 syncMode() 自动切模式
-    let dropped = 0;
+    const LIMIT_LABEL = { image: '图像', video: '视频', audio: '音频' };
+    let dropped = 0, overflow = 0, overflowKind = '';
     for (const f of Array.from(fileList || [])) {
       const kind = actions.kindOf(f);
       if (kind === 'other') { dropped++; continue; }
+      const cur = state.refs.filter(r => r.kind === kind).length;
+      if (cur >= (REF_LIMITS[kind] || 0)) { overflow++; overflowKind = kind; continue; }   // 超上限丢弃
       state.refs.push({ file: f, name: f.name, url: URL.createObjectURL(f), kind });
     }
     if (dropped) message.warning(`已忽略 ${dropped} 个不支持的文件`);
+    if (overflow) message.warning(`${LIMIT_LABEL[overflowKind] || overflowKind}参考最多 ${REF_LIMITS[overflowKind]} 个，超出部分已忽略`);
     actions.syncMode();
   },
   removeRef(i) {
@@ -435,6 +438,28 @@ export const actions = {
     actions.persistConversation();   // 同步到当前对话记录并落盘
   },
   selectHistory(item) { actions.showResult(item.url, item.meta); },
+  // 资产登记：独立于对话的资产库（GET/POST/DELETE /api/assets）。
+  // 生成成功后调用；同 URL 幂等（服务端刷新既有记录）。删除资产只删记录、保留 mp4，不影响对话内播放。
+  async registerAsset(opts = {}) {
+    const c = currentConv();
+    try {
+      await fetch('/api/assets', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          url: opts.url || state.resultVideoUrl || '',
+          type: 'video',
+          mode: state.mode,
+          prompt: opts.prompt || state.prompt || '',
+          meta: opts.meta || state.currentMeta || '',
+          config: snapshotParams(),
+          refs: snapshotRefs(),
+          conversationId: (c && c.id) || '',
+          conversationTitle: (c && c.title) || ''
+        })
+      });
+    } catch (_) { /* 资产登记失败不影响生成主流程与对话 */ }
+  },
   removeHistory(i) {
     const item = state.history[i];
     if (!item) return;
@@ -556,6 +581,7 @@ export const actions = {
       const meta = `${getters.modeLabel()} · ${state.width}×${state.height} · ${state.steps}步 · ${state.duration}s · ${elapsed}s`;
       actions.showResult(url, meta);
       actions.addToHistory(url, meta, anchor);
+      actions.registerAsset({ url, meta, prompt });   // 资产独立登记（与对话解耦：删对话不影响资产，删资产不影响对话内播放）
       message.success(`✅ 生成成功！耗时 ${elapsed}s`);
     } catch (err) {
       message.error(`❌ 请求失败: ${err.message}`);

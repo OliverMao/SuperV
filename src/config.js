@@ -14,10 +14,13 @@ export const MODES = {
 export const MODE_ORDER = ['t2va', 'first_frame', 'first_last', 'image', 'image_audio', 'video', 'mixed'];
 
 // ===== 分辨率（定义短边，与比例组合算宽高） =====
-export const RESOLUTIONS = { '1080p': 1080, '720p': 720, '480p': 480 };
+export const RESOLUTIONS = { '2K': 1440, '1080p': 1080, '720p': 720, '480p': 480 };
+
+// ===== 参考数量上限（按类型，超出部分在上传时丢弃） =====
+export const REF_LIMITS = { image: 9, video: 3, audio: 3 };
 
 // ===== 质量（对应推理步数） =====
-export const QUALITIES = { '发布': 50, '验证': 25, '快速': 5, '测试': 1 };
+export const QUALITIES = { '最高质量': 50, '中等质量': 25, '低质量': 5 };
 
 // ===== 比例 =====
 export const ASPECTS = {

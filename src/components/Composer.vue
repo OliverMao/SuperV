@@ -121,7 +121,7 @@ function withCheck(option, isActive) {
         @dragleave.prevent="state.dragOver = false"
         @drop.prevent="onDrop"
       >
-        <n-button quaternary circle size="medium" class="attach-btn" title="添加图片/视频/音频参考" @click="fileInput && fileInput.click()">
+        <n-button quaternary circle size="medium" class="attach-btn" title="添加参考（图像最多 9 个 / 视频最多 3 段 / 音频最多 3 段）" @click="fileInput && fileInput.click()">
           <n-icon :size="18" color="#9aa0ab"><AddOutline /></n-icon>
         </n-button>
 

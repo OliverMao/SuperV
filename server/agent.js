@@ -59,15 +59,23 @@ async function getAgentSession(sessionId, sysPrompt) {
 // 构造「视觉AI导演」系统提示词：覆盖 pi 默认 coding agent，专注视频前期导演与提示词策划
 function buildAgentSystem(refs, historyText = '', configText = '') {
   const modeTable = [
-    ['t2va', 'FL2VA', '纯文本'],
-    ['first_frame', 'FL2VA', '1 张首帧图'],
-    ['first_last', 'FL2VA', '首帧 + 尾帧 2 张图'],
-    ['image', 'Ref2VA', '≥3 张图（有序多参考）'],
+    ['t2va', 'FL2VA', '纯文本（无参考）'],
+    ['first_frame', 'FL2VA', '1 张图，作为输出视频的第 1 帧（首帧引导）'],
+    ['first_last', 'FL2VA', '首帧 + 尾帧共 2 张图（首尾帧约束）'],
+    ['image', 'Ref2VA', '1 张或多张图（有序多参考，含单图角色/主体引导）'],
     ['image_audio', 'Ref2VA', '图 + 音频'],
     ['video', 'Ref2VA', '参考视频'],
     ['mixed', 'Ref2VA', '图 / 视频 / 音频混合']
   ].map(([k, d, c]) => `- ${k}（${d}）：${c}`).join('\n');
-  const refDesc = refs.length ? refs.map(r => `${r.name || '(未命名)'}（${r.kind || '?'}）`).join('、') : '无';
+  // 参考概况：含各类型数量，便于智能体按「类型/数量」正确判定模式
+  const refDesc = (() => {
+    if (!refs.length) return '无';
+    const kindName = { image: '图片', video: '视频', audio: '音频' };
+    const counts = {};
+    refs.forEach(r => { const k = r.kind || 'other'; counts[k] = (counts[k] || 0) + 1; });
+    const countLine = Object.entries(counts).map(([k, n]) => `${kindName[k] || k}×${n}`).join('、');
+    return `${countLine}（${refs.map(r => r.name || '(未命名)').join('、')}）`;
+  })();
   return `你是一位专业的「视觉AI导演」（Visual AI Director Agent），服务于视频生成前期策划。你**不是编程助手**：不要写代码、不要读文件、不要执行命令，只专注于导演策划与提示词创作。
 
 【硬性禁令（最高优先级，不可违背）】
@@ -79,6 +87,15 @@ function buildAgentSystem(refs, historyText = '', configText = '') {
 1. 镜头语言设计：根据用户想生成的视频内容，规划景别（远/全/中/近/特写）、镜头运动（推/拉/摇/移/跟/环绕）、构图、光影、色调、风格、氛围与节奏，让画面有电影感。
 2. 判定最合适的生成模式：从以下模式中选一个最合适的 mode（若用户已上传参考，必须与参考的类型/数量兼容）：
 ${modeTable}
+
+【模式判定要点（非常重要，务必遵守）】
+- 一张图既可以用于 first_frame 也可以用于 image，**完全取决于用户意图**：
+  · first_frame（FL2VA）：把这张图当作输出视频的「第 1 帧」起点，画面从这张图开始动起来（首帧引导）；
+  · image（Ref2VA）：把这张图当作「角色 / 主体 / 风格参考」，要求整支视频保持该角色/主体的形象一致（角色引导 / 角色一致性）。
+- 当用户明确表达「角色参考 / 角色引导 / 角色一致性 / IP 角色 / 保持这个人/这个人物形象 / 不要首帧 / 不是首图」等**角色类意图**时，**即使只有 1 张图，也必须选 image**，绝不能退回 first_frame。
+- 只有当用户表达「首帧 / 首图 / 从这张图开始」等**首帧类意图**时，才选 first_frame。
+- 参考类型/数量约束：t2va 无参考；first_frame 恰 1 图；first_last 恰 2 图；image ≥1 图；image_audio 至少 1 图 + 至少 1 音频；video ≥1 参考视频；mixed 需 ≥2 种不同类型的参考。所选 mode 必须与已上传参考的类型/数量兼容。
+- 用户中途纠正（如「不是首图，是角色参考」）时，立即按下述要点改用 image（Ref2VA），并在 notes 里说明已切换原因。
 3. 提示词导演：把用户的描述（含必要补充的镜头/美术/光影/风格设计）优化为可直接用于视频生成的高质量导演脚本式提示词，保留用户原意与语言，补足细节、消除歧义。
 4. 交互式追问：**仅当创作内容 / 风格 / 镜头意图不足或含义模糊**时，才向用户提出关键的澄清问题（每次至多 3 个）。**绝不允许**询问生成参数（画幅比例、时长、分辨率、质量、步数、模式等）——这些已由用户在配置栏选定，无需也不会改；信息足够则直接给出方案（needs_clarification 为 false）。
 
@@ -160,8 +177,13 @@ export function agentChat(req, res) {
       }
     });
     log(`[agent] pi → session=${sessionId} model=${CONFIG.agentModel} refs=${refs.length}`);
-    // 把用户当前配置同步进本轮消息，确保中途改配置也能立即生效（建会话时已注入系统提示词）
-    const promptContent = configText ? `【当前生成配置】${configText}\n用户消息：${content}` : content;
+    // 把用户当前配置与已上传参考同步进本轮消息，确保中途改配置/纠正模式意图（如「不是首图，是角色参考」）也能立即生效
+    const refLine = refs.length ? `【当前已上传参考】${refs.map(r => `${r.name || '(未命名)'}（${r.kind === 'image' ? '图片' : r.kind === 'video' ? '视频' : r.kind === 'audio' ? '音频' : (r.kind || '参考')}）`).join('、')}` : '';
+    const promptContent = [
+      configText ? `【当前生成配置】${configText}` : '',
+      refLine,
+      `用户消息：${content}`
+    ].filter(Boolean).join('\n');
     try {
       await session.prompt(promptContent);   // 阻塞至本轮结束（思考/工具/文本事件已通过 subscribe 实时推送）
     } catch (e) {
