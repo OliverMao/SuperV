@@ -5,14 +5,13 @@ import {
 } from 'naive-ui';
 import {
   HomeOutline, SparklesOutline, CubeOutline, AppsOutline, TimeOutline,
-  NotificationsOffOutline, EllipsisHorizontalOutline, SearchOutline,
+  NotificationsOffOutline, EllipsisHorizontalOutline,
   AddOutline, GridOutline, EllipseOutline, TrendingUpOutline,
   ShareSocialOutline, CreateOutline, HelpBuoyOutline, ChevronForwardOutline,
   PencilOutline, TrashOutline
 } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
 
-const searchText = ref('');
 const collapsed = ref(false); // 左侧第二列（面板）折叠
 const editingId = ref(null);  // 正在重命名的对话 id
 const editText = ref('');
@@ -45,14 +44,7 @@ function railClick(item) {
 }
 
 // ---- 历史对话列表 ----
-const filteredConvs = computed(() => {
-  const kw = searchText.value.trim().toLowerCase();
-  if (!kw) return state.conversations;
-  return state.conversations.filter(c =>
-    (c.title || '').toLowerCase().includes(kw) ||
-    (c.prompt || '').toLowerCase().includes(kw)
-  );
-});
+const filteredConvs = computed(() => state.conversations);
 function timeAgo(ts) {
   if (!ts) return '';
   const d = Date.now() - ts;
@@ -128,15 +120,8 @@ function clearAll() {
         <span class="pt-fold" title="折叠面板" @click="collapsed = true">‹</span>
       </div>
 
-      <n-input
-        v-model:value="searchText" placeholder="搜索对话 / 提示词"
-        size="small" :bordered="true"
-      >
-        <template #prefix><n-icon :size="14" :color="ICON.panel"><SearchOutline /></n-icon></template>
-      </n-input>
-
-      <n-button size="small" class="new-chat" dashed block @click="actions.newChat()">
-        <template #icon><n-icon :color="ICON.navActive"><AddOutline /></n-icon></template>
+      <n-button size="small" class="new-chat" block @click="actions.newChat()">
+        <template #icon><n-icon><AddOutline /></n-icon></template>
         新对话
       </n-button>
 
@@ -165,7 +150,7 @@ function clearAll() {
               />
             </template>
             <template v-else>
-              <div class="conv-title" :title="c.prompt || c.title">{{ c.title }}</div>
+              <div class="conv-title" :title="c.title">{{ c.title }}</div>
               <div class="conv-sub">{{ timeAgo(c.updatedAt) }} · {{ c.results.length }} 作品{{ c.turns.length ? ' · ' + c.turns.length + ' 条对话' : '' }}</div>
             </template>
           </div>
@@ -240,12 +225,31 @@ function clearAll() {
 .pt-fold { margin-left: auto; color: #7d838f; cursor: pointer; font-size: 16px; }
 .pt-fold:hover { color: #38bdf8; }
 
-.new-chat { margin: 10px 0; }
+/* 新对话：淡蓝填充 + 亮边框，清晰可识别且不笨重 */
+.new-chat {
+  margin: 2px 0 12px;
+  height: 32px;
+  font-weight: 600;
+  border-radius: 999px;
+  transition: background .18s, border-color .18s;
+  --n-color: rgba(56,189,248,.10);
+  --n-color-hover: rgba(56,189,248,.18);
+  --n-color-pressed: rgba(56,189,248,.26);
+  --n-border: 1px solid #2f7da6;
+  --n-border-hover: 1px solid #38bdf8;
+  --n-border-pressed: 1px solid #38bdf8;
+  --n-text-color: #dfe6ee;
+  --n-text-color-hover: #ffffff;
+  --n-text-color-pressed: #ffffff;
+  --n-icon-size: 14px;
+}
 
 /* 历史对话 */
 .history-head {
   display: flex; align-items: center; gap: 8px;
-  padding: 2px 4px 8px;
+  padding: 10px 4px 8px;
+  margin-bottom: 2px;
+  border-top: 1px solid #181a20;
   font-size: 12px; font-weight: 600; color: #8a909c;
 }
 .hh-clear { margin-left: auto; font-size: 11px; font-weight: 400; color: #5d636f; cursor: pointer; }
@@ -266,7 +270,8 @@ function clearAll() {
   transition: background .15s;
 }
 .conv-item:hover { background: #171a21; }
-.conv-item.active { background: #1a1d26; box-shadow: inset 2px 0 0 #38bdf8; }
+/* 选中：纯背景高亮 + 白色标题，不用左侧色带 */
+.conv-item.active { background: #1d2130; }
 .conv-main { flex: 1 1 auto; min-width: 0; }
 .conv-title {
   font-size: 12px; color: #d7dae0; line-height: 1.35;

@@ -1,11 +1,9 @@
 <script setup>
 import { ref, nextTick, onMounted, onBeforeUnmount, computed } from 'vue';
 import { NButton, NIcon, NInput } from 'naive-ui';
-import { CloseOutline, SendOutline, SparklesOutline } from '@vicons/ionicons5';
+import { AddOutline, SendOutline, SparklesOutline } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
 import { MODES } from '../config.js';
-
-const emit = defineEmits(['close']);
 
 // 一个对话 = 一个 pi session（放项目 agent/.pi/sessions/ 下），多轮共用同一 sessionId。
 // 对话轮次持久化在 store（state.agentTurns），随会话一起存储/复原。
@@ -79,6 +77,9 @@ function tryParse(text) {
       if (cur && cur.role === 'assistant') cur.result = res;
       phase.value = questions.length ? 'asking' : 'done';
       pushProc('解析', `推荐模式 ${MODES[o.mode].label}，问题 ${questions.length} 个`);
+      // 智能体随方案一起给出的标题总结 → 更新当前对话标题（尊重用户手动命名）
+      const t = String(o.title || '').trim();
+      if (t) actions.applyAgentTitle(t);
       // 没有问题 → 直接用智能体的优化提示词与推荐模式生成（不再需要「应用并生成」按钮）
       if (!questions.length) autoGenerate(res);
       return true;
@@ -237,10 +238,10 @@ defineExpose({ running, sendTurn });
     <!-- 头部：标题 + 状态 + 关闭 -->
     <div class="agent-head">
       <n-icon :size="16" color="#38bdf8"><SparklesOutline /></n-icon>
-      <b>Pi 智能体 · 提示词分析与模式建议</b>
-      <span class="agent-sub">Qwen3.8-27B · {{ state.refs.length ? '已带参考' : '无参考' }}</span>
-      <n-button quaternary circle size="small" class="agent-close" @click="emit('close')" title="收起对话">
-        <n-icon :size="16" color="#9aa0ab"><CloseOutline /></n-icon>
+      <b>棱镜 Agent</b>
+      <span class="agent-sub">· {{ state.refs.length ? '已带参考' : '无参考' }}</span>
+      <n-button quaternary circle size="small" class="agent-close" @click="actions.newChat()" title="新对话">
+        <n-icon :size="16" color="#38bdf8"><AddOutline /></n-icon>
       </n-button>
     </div>
 
@@ -353,12 +354,12 @@ defineExpose({ running, sendTurn });
   box-shadow: none; overflow: hidden;
 }
 .agent-head {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: baseline; gap: 8px;
   padding: 4px 24px 10px; border-bottom: 1px solid #262931; flex: 0 0 auto;
 }
-.agent-head b { font-size: 13px; color: #f2f3f5; }
-.agent-sub { font-size: 11px; color: #6a707c; margin-left: auto; }
-.agent-close { margin-left: 2px; }
+.agent-head b { font-size: 13px; color: #f2f3f5; font-weight: 700; }
+.agent-sub { font-size: 11px; color: #6a707c; }
+.agent-close { margin-left: auto; align-self: center; }
 
 .agent-body {
   flex: 1 1 auto; overflow-y: auto; padding: 18px 24px;

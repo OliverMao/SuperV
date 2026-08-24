@@ -63,8 +63,13 @@ function convUid() {
   return 'conv_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 function titleFromPrompt(p) {
+  // 本地标题提炼：清洗后截取 ≤18 字，优先在首个标点处断句，更接近总结而非硬切
   const s = String(p || '').replace(/\s+/g, ' ').trim();
-  return s ? (s.length > 18 ? s.slice(0, 18) + '…' : s) : '未命名对话';
+  if (!s) return '未命名对话';
+  const cut = 18;
+  const brk = s.search(/[，。！？,!?;；：:]/);
+  const end = (brk > 0 && brk <= cut) ? brk : cut;
+  return s.length > end ? s.slice(0, end) + '…' : s;
 }
 function snapshotParams() {
   return {
@@ -119,7 +124,8 @@ export const state = reactive({
   conversations: [],          // 后端获取（GET /api/conversations），见 actions.initHistory()
   convId: null,              // 当前活动对话 id
   agentSessionId: '',        // 当前对话对应的 pi 会话 id
-  agentTurns: []             // 当前对话的智能体对话轮次 [{role, content, thinking, result?}]
+  agentTurns: [],            // 当前对话的智能体对话轮次 [{role, content, thinking, result?}]
+  agentTitleApplied: false   // 本对话是否已由智能体总结过标题（有则不再本地兜底覆盖）
 });
 
 // ===== 派生取值 =====
@@ -159,6 +165,7 @@ export const actions = {
     state.refs = [];
     state.agentTurns = [];
     state.agentSessionId = '';
+    state.agentTitleApplied = false;
     state.history = [];
     state.view = 'create';
     message.info('已开启新对话');
@@ -175,7 +182,7 @@ export const actions = {
     let c = currentConv();
     if (!c) {
       c = {
-        id: convUid(), title: '新对话',
+        id: convUid(), title: '新对话', titleAuto: true,
         createdAt: Date.now(), updatedAt: Date.now(),
         prompt: '', mode: 't2va', params: snapshotParams(), refs: [],
         turns: [], results: []
@@ -201,9 +208,26 @@ export const actions = {
     c.turns = state.agentTurns.map(cloneTurn);
     c.results = state.history.map(h => ({ url: h.url, label: h.label, meta: h.meta }));
     c.updatedAt = Date.now();
-    if (!c.title || c.title === '新对话') c.title = titleFromPrompt(c.prompt);
+    // 标题规则：agent 对话的标题一律由智能体总结（applyAgentTitle）在每轮完成后更新，
+    // 用户发消息那一刻不改标题；无智能体对话（手动模式）才用输入本地归纳兜底
+    if (c.titleAuto !== false && !state.agentTurns.length) {
+      c.title = titleFromPrompt(state.prompt.trim() || '新对话');
+      c.titleAuto = true;
+    }
     queueServerSync(c.id);
     return c;
+  },
+  // 用智能体随方案输出的 title 更新当前对话标题（每轮对话完成后调用；尊重用户手动命名）
+  applyAgentTitle(title) {
+    const c = currentConv();
+    if (!c || c.titleAuto === false) return;
+    const t = String(title || '').trim().replace(/\s+/g, ' ').slice(0, 24).replace(/[“”"']/g, '');
+    if (!t || t === c.title) return;
+    c.title = t;
+    c.titleAuto = true;
+    state.agentTitleApplied = true;
+    c.updatedAt = Date.now();
+    queueServerSync(c.id);
   },
   // 启动时从后端拉取全部历史对话（含旧版 localStorage 一次性迁移）
   async initHistory() {
@@ -224,6 +248,7 @@ export const actions = {
     state.refs = (c.refs || []).map(r => ({ file: null, name: r.name, url: null, kind: r.kind, restored: true }));   // 文件无法持久化 → 占位，需重新上传
     state.prompt = c.prompt || '';
     state.agentTurns = (c.turns || []).map(cloneTurn);
+    state.agentTitleApplied = false;   // 新会话：等智能体重新总结标题
     state.pendingConfirm = null;
     // 恢复后直接展开智能体对话线程，能立刻看到之前的对话（含生成结果）；无对话则留在普通结果视图
     state.agentActive = state.agentTurns.length > 0;
@@ -251,6 +276,7 @@ export const actions = {
     if (!c) return;
     const t = String(title || '').trim();
     c.title = t || titleFromPrompt(c.prompt);
+    c.titleAuto = false;          // 用户手动命名：后续自动总结不再覆盖
     c.updatedAt = Date.now();
     queueServerSync(c.id);
   },
@@ -264,6 +290,7 @@ export const actions = {
       state.refs = [];
       state.agentTurns = [];
       state.agentSessionId = '';
+      state.agentTitleApplied = false;
       state.history = [];
       state.prompt = '';
       state.pendingConfirm = null;

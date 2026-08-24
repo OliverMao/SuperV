@@ -106,7 +106,7 @@ function withCheck(option, isActive) {
   <div class="composer" :class="{ 'agent-active': state.agentActive }">
     <!-- 内嵌智能体对话（ChatGPT 式，占据输入框上方区域） -->
     <div v-if="state.agentActive" class="agent-slot">
-      <AgentPanel ref="agentPanelRef" @close="state.agentActive = false" />
+      <AgentPanel ref="agentPanelRef" />
     </div>
 
     <!-- 参考条 + 主输入条：仅非智能体对话展开时显示（智能体对话用面板自己的输入框继续） -->

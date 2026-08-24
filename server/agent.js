@@ -93,7 +93,7 @@ ${historyText}
 以上是续接对话的上下文（用于延续思路，请基于它理解用户这轮的诉求，不要重复此前已给出的方案，也不要把它当作又一轮新提问来回答）。` : ''}
 
 每一轮都严格只输出一个 JSON 对象，不要任何其他文字、不要 markdown 代码块围栏：
-{"mode":"<上面 7 个之一>","optimized_prompt":"<优化后的导演脚本提示词>","needs_clarification":true或false,"questions":["<问题1>","<问题2>"],"notes":"<导演说明/分镜要点，可为空字符串>"}`;
+{"mode":"<上面 7 个之一>","optimized_prompt":"<优化后的导演脚本提示词>","needs_clarification":true或false,"questions":["<问题1>","<问题2>"],"notes":"<导演说明/分镜要点，可为空字符串>","title":"<为本轮对话总结的简短中文标题，18字以内，一句话概括用户当前的核心创作诉求/主题，不要引号、不要解释>"}`;
 }
 
 // POST /api/agent/chat：SSE 流式转发 pi SDK 会话事件。一个对话共用一个 pi session。
