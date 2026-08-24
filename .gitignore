@@ -29,3 +29,6 @@ agent/.pi/
 lee.py
 
 package-lock.json
+
+
+agent/*
