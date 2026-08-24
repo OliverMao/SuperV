@@ -1,0 +1,84 @@
+<script setup>
+import { ref, watch, nextTick } from 'vue';
+import { NTag, NButton, NIcon } from 'naive-ui';
+import { CloseOutline } from '@vicons/ionicons5';
+import { state, actions } from '../store.js';
+
+const videoEl = ref(null);
+
+watch(() => state.resultVideoUrl, () => {
+  nextTick(() => { if (videoEl.value) videoEl.value.play().catch(() => {}); });
+});
+</script>
+
+<template>
+  <div class="result">
+    <div v-if="state.generating && !state.resultVideoUrl" class="loading">
+      <div class="loading-row">
+        <span class="spinner"></span>正在生成视频，请耐心等待…
+      </div>
+      <div v-if="state.progressText" class="progress-text">{{ state.progressText }}</div>
+    </div>
+
+    <div v-if="state.resultVideoUrl" class="video-card">
+      <video ref="videoEl" controls playsinline :src="state.resultVideoUrl"></video>
+    </div>
+    <div v-if="state.currentMeta" class="video-meta">
+      <n-tag size="small" round :bordered="false" type="info">{{ state.currentMeta }}</n-tag>
+    </div>
+
+    <template v-if="state.history.length">
+      <div class="result-subhead">我的作品 <span class="sub-count">{{ state.history.length }}</span></div>
+      <div class="history-grid">
+        <div
+          v-for="(item, i) in state.history"
+          :key="item.url"
+          class="history-card"
+          :class="{ active: item.url === state.resultVideoUrl }"
+          @click="actions.selectHistory(item)"
+        >
+          <video :src="item.url" muted preload="metadata"></video>
+          <div class="h-label">{{ item.label }}</div>
+          <n-button quaternary circle size="tiny" class="h-del" @click.stop="actions.removeHistory(i)" title="删除">
+            <n-icon :size="12"><CloseOutline /></n-icon>
+          </n-button>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.result { width: min(760px, 100%); }
+.loading {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 80px 0; font-size: 14px; color: #9aa0ab;
+}
+.loading-row { display: flex; align-items: center; gap: 10px; }
+.progress-text { font-size: 12px; color: #6a707c; font-variant-numeric: tabular-nums; }
+.video-card {
+  border-radius: 14px; overflow: hidden; background: #000;
+  border: 1px solid #22252d; box-shadow: 0 8px 30px rgba(0,0,0,.5);
+}
+.video-card video { width: 100%; display: block; aspect-ratio: 16 / 9; background: #000; }
+.video-meta { margin-top: 10px; }
+.result-subhead { margin-top: 22px; font-size: 14px; font-weight: 600; color: #dfe2e8; }
+.sub-count { font-size: 12px; color: #6a707c; font-weight: 400; margin-left: 4px; }
+.history-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px; margin-top: 12px;
+}
+.history-card {
+  position: relative; border-radius: 10px; overflow: hidden; background: #000;
+  border: 2px solid transparent; cursor: pointer; transition: border-color .15s;
+}
+.history-card:hover { border-color: #2a2d36; }
+.history-card.active { border-color: #38bdf8; }
+.history-card video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
+.history-card .h-label {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 14px 6px 4px; font-size: 10px; color: #fff;
+  background: linear-gradient(transparent, rgba(0,0,0,.75));
+}
+.h-del { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; --n-color-hover: rgba(220,60,60,.9) !important; }
+</style>

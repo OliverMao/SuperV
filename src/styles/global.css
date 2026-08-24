@@ -1,0 +1,41 @@
+/* ===== 全局基础 / 主题 / 布局 ===== */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #0a0b0e;
+  --panel: #16181e;
+  --panel2: #1a1c22;
+  --border: #262931;
+  --text: #f2f3f5;
+  --text2: #a6abb6;
+  --text3: #6a707c;
+  --accent: #38bdf8;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* 加载动画 */
+.spinner {
+  width: 15px; height: 15px;
+  border: 2px solid rgba(56,189,248,.25);
+  border-top-color: #38bdf8;
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #3a4050; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* Naive UI 下拉菜单文字 */
+.n-dropdown .n-dropdown-option-body { font-size: 13px; }
+.n-dropdown .n-dropdown-option-body__label { font-size: 13px; }

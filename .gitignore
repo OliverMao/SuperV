@@ -1,0 +1,22 @@
+# 运行日志
+logs/
+*.log
+
+# 视频结果暂存
+/tmp_videos/
+
+# Node
+node_modules/
+
+# 构建产物
+dist/
+
+# 视觉技能暂存
+.pi/
+
+# 智能体会话（独立于开发 pi）
+agent/.pi/
+
+# 编辑器
+.vscode/
+.idea/

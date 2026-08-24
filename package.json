@@ -1,0 +1,25 @@
+{
+  "name": "h3-web",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MiniMax-H3 Ref2VA video generation - Vue 3 SFC frontend",
+  "scripts": {
+    "dev": "concurrently -k -n web,server -c cyan,magenta \"vite\" \"node server.js\"",
+    "dev:web": "vite",
+    "dev:server": "node server.js",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@vicons/ionicons5": "^0.13.0",
+    "naive-ui": "^2.45.2",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "concurrently": "^10.0.5",
+    "@earendil-works/pi-coding-agent": "^0.84.2",
+    "vite": "^5.4.11"
+  }
+}

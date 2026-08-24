@@ -1,0 +1,287 @@
+<script setup>
+import { ref, computed, h } from 'vue';
+import {
+  NButton, NIcon, NInput, NDropdown, NPopover, NInputNumber, NTag
+} from 'naive-ui';
+import {
+  AddOutline, MicOutline, ArrowUpOutline, SparklesOutline,
+  FlashOutline, CubeOutline, SettingsOutline
+} from '@vicons/ionicons5';
+import { state, actions, getters } from '../store.js';
+import { ASPECTS } from '../config.js';
+import RefStrip from './RefStrip.vue';
+import AgentPanel from './AgentPanel.vue';
+
+const fileInput = ref(null);
+const agentPanelRef = ref(null);
+
+// ---- Agent / Manual 模式下拉 ----
+const agentModeOptions = [
+  { label: 'Agent（智能体分析模式）', key: 'agent' },
+  { label: 'Manual（手动模式）', key: 'manual' }
+];
+function onAgentModeSelect(k) { actions.setAgentMode(k); }
+const isAgentActive = (k) => k === state.agentMode;
+
+function onSend() {
+  if (state.agentMode === 'agent') {
+    if (state.agentActive) {
+      // 对话已展开：把输入框内容作为新的一轮发给智能体继续对话
+      const v = state.prompt.trim();
+      if (v && agentPanelRef.value && !agentPanelRef.value.running) {
+        state.prompt = '';
+        agentPanelRef.value.sendTurn(v);
+      }
+      return;
+    }
+    state.agentActive = true;   // 展开内嵌对话（AgentPanel 挂载后自动以当前 prompt 开始首轮）
+    return;
+  }
+  actions.generate();
+}
+
+function onFileChange(e) {
+  actions.addFiles(e.target.files);
+  e.target.value = '';
+}
+function onDrop(e) {
+  actions.addFiles(e.dataTransfer && e.dataTransfer.files);
+  state.dragOver = false;
+}
+
+// ---- Agent 模式自动识别（无需手动选择，依据上传内容） ----
+
+// ---- 技能下拉（质量 + 时长）----
+const skillOptions = computed(() => [
+  {
+    type: 'group', label: '生成质量', key: 'g1',
+    children: getters.qualityOptions().map(o => ({ label: o.label, key: 'q:' + o.value }))
+  },
+  {
+    type: 'group', label: '视频时长', key: 'g2',
+    children: getters.durationOptions().map(d => ({ label: d + 's', key: 'd:' + d }))
+  }
+]);
+function onSkillSelect(key) {
+  if (key.startsWith('q:')) actions.setQuality(key.slice(2));
+  else if (key.startsWith('d:')) state.duration = Number(key.slice(2));
+}
+
+// ---- 模型下拉（分辨率 + 比例）----
+const modelOptions = computed(() => [
+  {
+    type: 'group', label: '分辨率', key: 'g1',
+    children: getters.resolutionOptions().map(o => ({ label: o.label, key: 'r:' + o.value }))
+  },
+  {
+    type: 'group', label: '画幅比例', key: 'g2',
+    children: getters.aspectOptions().map(o => ({ label: o.short, key: 'a:' + o.value }))
+  },
+  { type: 'divider', key: 'div' },
+  { label: `当前 ${state.width} × ${state.height}`, key: 'info', disabled: true }
+]);
+function onModelSelect(key) {
+  if (key.startsWith('r:')) actions.setResolution(key.slice(2));
+  else if (key.startsWith('a:')) actions.setAspect(key.slice(2));
+}
+
+const renderIcon = (Icon) => () => h(NIcon, null, { default: () => h(Icon) });
+
+// 当前选中判定（让显示值 / 下拉对勾 / 选项三者强对应）
+const isSkillActive = (k) => k === 'q:' + state.quality || k === 'd:' + state.duration;
+const isModelActive = (k) => k === 'r:' + state.resolution || k === 'a:' + state.aspectRatio;
+
+// 下拉 label 自定义渲染：尾部加当前选中对勾（Naive 用 render-label，非选项 render）
+function withCheck(option, isActive) {
+  return h('div', { style: 'display:flex;align-items:center;gap:10px;min-width:132px;' }, [
+    h('span', { style: 'flex:1;' }, option.label),
+    isActive(option.key) ? h('span', { style: 'color:#38bdf8;font-weight:700;' }, '✓') : null
+  ]);
+}
+</script>
+
+<template>
+  <div class="composer" :class="{ 'agent-active': state.agentActive }">
+    <!-- 内嵌智能体对话（ChatGPT 式，占据输入框上方区域） -->
+    <div v-if="state.agentActive" class="agent-slot">
+      <AgentPanel ref="agentPanelRef" @close="state.agentActive = false" />
+    </div>
+
+    <!-- 底部输入区：Agent 对话展开时整体隐藏，点左侧「新对话」或关闭对话后恢复 -->
+    <template v-if="!state.agentActive">
+      <RefStrip />
+
+      <!-- 输入条（居中限宽） -->
+      <div
+        class="input-bar"
+        :class="{ dragover: state.dragOver }"
+        @dragover.prevent="state.dragOver = true"
+        @dragleave.prevent="state.dragOver = false"
+        @drop.prevent="onDrop"
+      >
+        <n-button quaternary circle size="medium" class="attach-btn" title="添加图片/视频/音频参考" @click="fileInput && fileInput.click()">
+          <n-icon :size="18" color="#9aa0ab"><AddOutline /></n-icon>
+        </n-button>
+
+        <n-input
+          v-model:value="state.prompt"
+          type="textarea"
+          :autosize="{ minRows: 1, maxRows: 6 }"
+          class="prompt-input"
+          placeholder="输入想法，按 + 或点击上传参考，和 Agent 一起创作"
+          @keydown.enter.exact.prevent="onSend"
+        />
+
+        <n-button quaternary circle size="medium" class="mic-btn" title="语音输入" @click="actions.toast('语音输入暂未支持')">
+          <n-icon :size="17" color="#9aa0ab"><MicOutline /></n-icon>
+        </n-button>
+
+        <n-button
+          circle type="primary" size="medium" class="send-btn"
+          :disabled="state.generating"
+          title="生成视频"
+          @click="onSend()"
+        >
+          <span v-if="state.generating" class="btn-spinner"></span>
+          <n-icon v-else :size="18" color="#9aa0ab"><ArrowUpOutline /></n-icon>
+        </n-button>
+      </div>
+
+      <!-- 工具栏（输入条正下方，左对齐） -->
+      <div class="toolbar">
+      <n-dropdown :options="agentModeOptions" trigger="click" placement="top-start" @select="onAgentModeSelect" :render-label="o => withCheck(o, isAgentActive)">
+        <n-button quaternary size="small" class="tool-btn">
+          <n-icon :size="14" color="#38bdf8"><SparklesOutline /></n-icon>
+          <span class="tool-name">模式</span>
+          <b class="tool-val">{{ state.agentMode === 'agent' ? 'Agent' : 'Manual' }}</b>
+          <span class="tool-arrow">▾</span>
+        </n-button>
+      </n-dropdown>
+
+      <n-dropdown :options="skillOptions" trigger="click" placement="top-start" @select="onSkillSelect" :render-label="o => withCheck(o, isSkillActive)">
+        <n-button quaternary size="small" class="tool-btn">
+          <n-icon :size="14" color="#38bdf8"><FlashOutline /></n-icon>
+          <span class="tool-name">输出</span>
+          <b class="tool-val">{{ state.quality }} · {{ state.duration }}s</b>
+          <span class="tool-arrow">▾</span>
+        </n-button>
+      </n-dropdown>
+
+      <n-dropdown :options="modelOptions" trigger="click" placement="top-start" @select="onModelSelect" :render-label="o => withCheck(o, isModelActive)">
+        <n-button quaternary size="small" class="tool-btn">
+          <n-icon :size="14" color="#38bdf8"><CubeOutline /></n-icon>
+          <span class="tool-name">配置</span>
+          <b class="tool-val">{{ state.resolution }} · {{ ASPECTS[state.aspectRatio].short }}</b>
+          <span class="tool-arrow">▾</span>
+        </n-button>
+      </n-dropdown>
+
+      <n-popover trigger="click" placement="top-start" :width="330">
+        <template #trigger>
+          <n-button quaternary size="small" class="tool-btn">
+            <n-icon :size="14" color="#38bdf8"><SettingsOutline /></n-icon>
+            <span class="tool-name">高级</span>
+          </n-button>
+        </template>
+        <div class="adv-grid">
+          <div class="adv-item"><label>Width</label><n-input-number v-model:value="state.width" :min="256" :max="5760" :step="16" size="small" /></div>
+          <div class="adv-item"><label>Height</label><n-input-number v-model:value="state.height" :min="256" :max="5760" :step="16" size="small" /></div>
+          <div class="adv-item"><label>Seed（-1 随机）</label><n-input-number v-model:value="state.seed" size="small" /></div>
+          <div class="adv-item"><label>Steps</label><n-input-number v-model:value="state.steps" :min="1" :max="200" size="small" /></div>
+          <div class="adv-item"><label>Flow Shift</label><n-input-number v-model:value="state.flowShift" :step="0.1" size="small" /></div>
+          <div class="adv-item"><label>Audio Flow Shift</label><n-input-number v-model:value="state.audioFlowShift" :step="0.1" size="small" /></div>
+        </div>
+      </n-popover>
+
+      <n-tag v-if="getters.allowsRefs()" size="small" round :bordered="false" type="info" class="tool-refs">
+        参考 {{ state.refs.length }}
+      </n-tag>
+    </div>
+    </template>
+
+    <input ref="fileInput" type="file" class="hidden-input" :accept="'image/*,video/*,audio/*'" multiple @change="onFileChange" />
+  </div>
+</template>
+
+<style scoped>
+.composer {
+  position: relative; z-index: 40;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 8px 28px 20px;
+  pointer-events: none;
+}
+.composer > * { pointer-events: auto; }
+/* agent 对话展开时：智能体占据中部弹性高度，输入条固定在底部 */
+.composer.agent-active {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-top: 0;
+}
+.agent-slot {
+  width: min(680px, 100%);
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 10px;
+}
+
+.input-bar {
+  width: min(680px, 100%);
+  display: flex; align-items: center; gap: 6px;
+  background: #1a1c22;
+  border: 1px solid #2a2d36;
+  border-radius: 14px;
+  padding: 6px 8px;
+  transition: border .2s, box-shadow .2s;
+}
+.input-bar.dragover { border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56,189,248,.14); }
+.attach-btn { flex: 0 0 auto; --n-color-hover: #22252d !important; }
+.mic-btn { flex: 0 0 auto; }
+.send-btn { flex: 0 0 auto; --n-color: linear-gradient(135deg,#38bdf8,#6366f1) !important; --n-color-hover: linear-gradient(135deg,#4fc3f7,#7c6cf4) !important; --n-color-pressed: linear-gradient(135deg,#0ea5e9,#5650e8) !important; --n-color-disabled: linear-gradient(135deg,#38bdf8,#6366f1) !important; }
+.btn-spinner {
+  width: 15px; height: 15px;
+  border: 2px solid rgba(255,255,255,.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+  display: block;
+}
+.prompt-input { flex: 1; min-width: 0; }
+.prompt-input :deep(.n-input__textarea-el) {
+  font-size: 14px; color: #f2f3f5;
+  line-height: 22px; padding: 8px 2px;
+  scrollbar-width: thin;
+  scrollbar-color: #3a4050 transparent;
+}
+.prompt-input :deep(.n-input__textarea-el::-webkit-scrollbar) { width: 6px; height: 6px; }
+.prompt-input :deep(.n-input__textarea-el::-webkit-scrollbar-track) { background: transparent; }
+.prompt-input :deep(.n-input__textarea-el::-webkit-scrollbar-thumb) {
+  background: #3a4050; border-radius: 3px;
+}
+.prompt-input :deep(.n-input__textarea-el::-webkit-scrollbar-thumb:hover) { background: #38bdf8; }
+.prompt-input :deep(.n-input__placeholder) { color: #565b66; }
+
+.toolbar {
+  width: min(680px, 100%);
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  padding: 8px 6px 0;
+}
+.tool-btn { color: #7d838f; }
+.tool-btn :deep(.n-button__content) { gap: 6px; }
+.tool-name { font-size: 12px; color: #9aa0ab; }
+.tool-val { font-size: 12px; color: #6a707c; font-weight: 600; }
+.tool-arrow { font-size: 10px; color: #6a707c; }
+.tool-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 10px; box-sizing: border-box;
+  border-radius: 8px; cursor: default;
+}
+.tool-refs { margin-left: auto; }
+
+.adv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.adv-item label { display: block; font-size: 11px; color: #8a909c; margin-bottom: 4px; }
+.adv-item :deep(.n-input-number) { width: 100%; }
+
+.hidden-input { display: none; }
+</style>
