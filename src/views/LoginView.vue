@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive } from 'vue';
+import { ref, reactive, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   NButton, NInput, NIcon, NTabs, NTabPane
@@ -50,13 +50,64 @@ function goBack() {
   if (window.history.length > 1) router.back();
   else router.push('/');
 }
+
+// ---- 左侧背景视频：从后端取压缩版清单，多段顺序循环播放 ----
+const bgVideos = ref([]);
+const curIdx = ref(0);
+const curBg = computed(() => bgVideos.value[curIdx.value] || '');
+const hasBg = computed(() => Boolean(curBg.value));
+let bgRetries = 0;                 // 列表为空时自动重试，防无限轮询
+const BG_MAX_RETRIES = 10;
+
+async function loadBgVideos() {
+  if (bgVideos.value.length) return;
+  try {
+    const r = await fetch('/api/login/videos');
+    if (!r.ok) return;
+    const d = await r.json();
+    bgVideos.value = Array.isArray(d.videos) ? d.videos : [];
+    if (bgVideos.value.length === 0) {
+      // 后端仍在后台压缩新视频 → 稍后再拉（上限内）
+      if (bgRetries++ < BG_MAX_RETRIES) setTimeout(loadBgVideos, 3000);
+    } else {
+      bgRetries = 0;
+    }
+  } catch (e) {
+    bgVideos.value = [];
+    if (bgRetries++ < BG_MAX_RETRIES) setTimeout(loadBgVideos, 5000);
+  }
+}
+function bgSrc(name) {
+  return '/api/login/video/' + encodeURIComponent(name);
+}
+// 一段播完 → 播下一段；播完末尾回到开头（循环）
+function nextBg() {
+  if (bgVideos.value.length > 1) {
+    curIdx.value = (curIdx.value + 1) % bgVideos.value.length;
+  }
+}
+
+onMounted(loadBgVideos);
 </script>
 
 <template>
   <div class="login-page">
-    <!-- 左：动漫插画视觉区（参考图左半部裁剪；叠加主题色染色层，随山峰主题换肤） -->
-    <div class="left-art" :style="{ backgroundImage: `url(${leftArt})` }">
+    <!-- 左：背景视频视觉区（循环播放压缩版片段；叠加主题色染色层，随山峰主题换肤） -->
+    <div class="left-art" :style="{ backgroundImage: hasBg ? 'none' : `url(${leftArt})` }">
+      <video
+        v-if="hasBg"
+        :key="curBg"
+        :src="bgSrc(curBg)"
+        class="art-video"
+        autoplay muted :loop="bgVideos.length <= 1" playsinline preload="auto"
+        @ended="nextBg"
+      ></video>
       <div class="art-tint"></div>
+
+      <!-- 品牌落款：底部居中版权小字（低调不喧宾夺主） -->
+      <div class="art-brand" title="Powered by 棱镜 Agent">
+        © 2026 棱镜
+      </div>
     </div>
 
     <!-- 右：深色登录表单区 -->
@@ -137,14 +188,23 @@ function goBack() {
   background: var(--bg);
 }
 
-/* ===== 左：插画视觉区 ===== */
+/* ===== 左：背景视频视觉区 ===== */
 .left-art {
   position: relative;
   width: 50%;
   height: 100%;
   flex: none;
+  overflow: hidden;
   background-size: cover;
   background-position: center;
+}
+.art-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
 }
 /* 主题色染色层：用 --accent-from / --accent-to 以 color 混合取色相，
    使同一张插画自动带上当前山峰主题的色调（Everest 保持蓝调、Fuji 泛粉、K2 暖金/青/紫同理） */
@@ -165,6 +225,19 @@ function goBack() {
   inset: 0;
   z-index: 2;
   background: linear-gradient(to right, color-mix(in srgb, var(--bg) 0%, transparent) 82%, color-mix(in srgb, var(--bg) 35%, transparent) 96%, var(--bg) 100%);
+}
+/* 品牌落款：底部居中版权小字（低调不喧宾夺主） */
+.art-brand {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 3;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  color: var(--text0);
+  user-select: none;
+  white-space: nowrap;
 }
 
 /* ===== 右：登录表单区 ===== */

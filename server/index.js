@@ -7,6 +7,7 @@ import { proxy } from './proxy.js';
 import { agentChat } from './agent.js';
 import { videoGenerate, serveVideoResult, serveVideoPoster } from './video.js';
 import { uploadRef, serveRef } from './refs.js';
+import { listLoginVideos, serveLoginVideo, initLoginVideos } from './loginpage.js';
 import {
   listConversations, upsertConversation, deleteConversation, clearConversations
 } from './conversations.js';
@@ -56,6 +57,14 @@ const server = http.createServer(async (req, res) => {
       return serveVideoResult(req, res, pathOnly.slice('/api/video/result/'.length));
     }
 
+    // 登录页背景视频（仅循环播放压缩版，支持 Range）
+    //   GET /api/login/videos          → 压缩版文件清单
+    //   GET /api/login/video/<name>    → 交付背景视频（流式，Range 断点续传）
+    if (pathOnly === '/api/login/videos' && method === 'GET') return listLoginVideos(req, res);
+    if (pathOnly.startsWith('/api/login/video/')) {
+      return serveLoginVideo(req, res, pathOnly.slice('/api/login/video/'.length));
+    }
+
     // 资产（独立于对话的资产库：删除对话不影响资产；删除资产不影响对话内视频播放）
     //   GET    /api/assets       → 列出全部资产
     //   POST   /api/assets       → 生成成功后登记一条资产（同 URL 幂等更新）
@@ -93,6 +102,9 @@ const server = http.createServer(async (req, res) => {
     else { try { res.destroy(); } catch (_) {} }
   }
 });
+
+// 启动时：登录页背景视频目录新增原片会自动压缩并加入播放列表（幂等，已有压缩版跳过）
+initLoginVideos();
 
 server.listen(CONFIG.port, '0.0.0.0', () => {
   log(`h3-web server running at http://0.0.0.0:${CONFIG.port}`);

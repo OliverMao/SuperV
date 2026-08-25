@@ -26,6 +26,9 @@ export const CONFIG = {
   refDir: path.join(__dirname, 'data', 'refs'),
   refTtlMs: 30 * 24 * 60 * 60 * 1000,
 
+  // 登录页背景视频（用户提供的大体积原片 + ffmpeg 压缩后的 _web 版，循环播放用压缩版）
+  loginVideoDir: path.join(__dirname, 'data', 'loginPageVideo'),
+
   // 历史对话 JSON 存储（后端为唯一数据源）
   dataDir: path.join(__dirname, 'data'),
   convFile: path.join(__dirname, 'data', 'conversations.json'),
@@ -37,7 +40,6 @@ export const CONFIG = {
   agentSessionDir: path.join(ROOT, 'agent', '.pi', 'sessions'),
   agentSystemFile: path.join(ROOT, 'agent', '.pi', 'SYSTEM.md'),
   agentModel: 'litellm/Qwen3.8-27B',
-
   // 本机全局 pi SDK（与 pi CLI 同一份）
   piSdkEntry: 'C:\\Users\\TeleAI\\AppData\\Roaming\\npm\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\index.js'
 };
