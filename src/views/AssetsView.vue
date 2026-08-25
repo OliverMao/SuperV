@@ -185,12 +185,8 @@ const configRows = (a) => {
 
 <template>
   <div class="assets">
-    <!-- 头部 -->
+    <!-- 头部：标题/计数已上移到全局顶栏，这里只保留搜索与刷新 -->
     <div class="assets-head">
-      <div class="ah-left">
-        <h2 class="ah-title">我的资产</h2>
-        <span class="ah-count">共 {{ assets.length }} 条生成</span>
-      </div>
       <div class="ah-right">
         <n-input
           v-model:value="keyword" size="small" round clearable
@@ -380,14 +376,11 @@ const configRows = (a) => {
   margin: 0 auto;
 }
 
-/* 头部 */
+/* 头部：标题上移到全局顶栏，搜索与刷新靠右 */
 .assets-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  display: flex; align-items: center; justify-content: flex-end; gap: 12px;
   padding: 6px 0 16px;
 }
-.ah-left { display: flex; align-items: baseline; gap: 10px; }
-.ah-title { font-size: 22px; font-weight: 700; color: var(--text1); margin: 0; }
-.ah-count { font-size: 12px; color: var(--text5); }
 .ah-right { display: flex; align-items: center; gap: 4px; }
 .ah-search { width: 220px; }
 

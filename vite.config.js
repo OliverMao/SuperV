@@ -18,7 +18,7 @@ export default defineConfig({
       },
       // 后端 REST/SSE 接口（智能体、视频生成、历史对话）→ server/ 后端
       '/api': {
-        target: 'http://localhost:8090',
+        target: 'http://localhost:18090',
         changeOrigin: true
       }
     }

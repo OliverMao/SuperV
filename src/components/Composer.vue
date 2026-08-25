@@ -215,7 +215,7 @@ function withCheck(option, isActive) {
 .composer {
   position: relative; z-index: 40;
   display: flex; flex-direction: column; align-items: center;
-  padding: 8px 28px 20px;
+  padding: 8px 28px 20px 48px;   /* 左侧留白：避开折叠面板的展开按钮 */
   pointer-events: none;
 }
 .composer > * { pointer-events: auto; }

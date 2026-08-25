@@ -7,7 +7,7 @@ const ROOT = path.join(__dirname, '..');
 
 // 全部路径/参数集中在这里，避免散落
 export const CONFIG = {
-  port: parseInt(process.env.PORT || '8090', 10),
+  port: parseInt(process.env.PORT || '18090', 10),
   upstream: (process.env.UPSTREAM || 'http://10.127.48.252:32465').replace(/\/+$/, ''),
 
   // 静态前端（Vue 构建产物）

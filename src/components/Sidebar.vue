@@ -33,7 +33,7 @@ const ICON = {
 const railTop = [
   { icon: SparklesOutline, label: '生成', fn: 'create' },
   { icon: CubeOutline, label: '资产', fn: 'assets' },
-  { icon: AppsOutline, label: '应用', fn: 'discover' }
+  { icon: AppsOutline, label: '画布', fn: 'canvas' }
 ];
 const railBottom = [
   { icon: TimeOutline, label: '时钟' },
@@ -41,14 +41,19 @@ const railBottom = [
   { icon: '30', label: '30天' },
   { icon: EllipsisHorizontalOutline, label: '更多' }
 ];
-// 当前激活导航：由路由器路径决定（#/ → 生成；#/assets → 资产）
-const activeNav = computed(() => route.path.startsWith('/assets') ? 'assets' : 'create');
+// 当前激活导航：由路由器路径决定（#/ → 生成；#/assets → 资产；#/canvas → 画布）
+const activeNav = computed(() => {
+  if (route.path.startsWith('/assets')) return 'assets';
+  if (route.path.startsWith('/canvas')) return 'canvas';
+  return 'create';
+});
 function isNavActive(fn) { return fn === activeNav.value; }
-// 「开始创作」宽面板只在对话（创作）页显示；资产页仅保留细图标栏
-const isAssets = computed(() => route.path.startsWith('/assets'));
+// 「开始创作」宽面板只在对话（创作）页显示；资产/画布页仅保留细图标栏
+const isAssets = computed(() => route.path.startsWith('/assets') || route.path.startsWith('/canvas'));
 function railClick(item) {
   if (item.fn === 'create') { router.push('/'); actions.toast('开始创作'); }
   else if (item.fn === 'assets') { router.push('/assets'); }
+  else if (item.fn === 'canvas') { router.push('/canvas'); }
   else actions.toast(`「${item.label}」栏目暂未开放`);
 }
 

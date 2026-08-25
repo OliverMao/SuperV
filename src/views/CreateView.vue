@@ -26,7 +26,7 @@ import { state } from '../store.js';
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 10px 28px;
+  padding: 10px 28px 10px 48px;   /* 左侧留白：避开折叠面板的展开按钮 */
 }
 .greeting {
   font-size: 30px;
