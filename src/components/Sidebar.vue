@@ -5,8 +5,7 @@ import {
   NButton, NIcon, NInput, NTooltip, NTag
 } from 'naive-ui';
 import {
-  HomeOutline, SparklesOutline, CubeOutline, AppsOutline, TimeOutline,
-  NotificationsOffOutline, EllipsisHorizontalOutline,
+  HomeOutline, SparklesOutline, CubeOutline, AppsOutline, WalletOutline,
   AddOutline, GridOutline, EllipseOutline, TrendingUpOutline,
   ShareSocialOutline, CreateOutline, HelpBuoyOutline, ChevronForwardOutline,
   PencilOutline, TrashOutline
@@ -34,12 +33,6 @@ const railTop = [
   { icon: SparklesOutline, label: '生成', fn: 'create' },
   { icon: CubeOutline, label: '资产', fn: 'assets' },
   { icon: AppsOutline, label: '画布', fn: 'canvas' }
-];
-const railBottom = [
-  { icon: TimeOutline, label: '时钟' },
-  { icon: NotificationsOffOutline, label: '勿扰' },
-  { icon: '30', label: '30天' },
-  { icon: EllipsisHorizontalOutline, label: '更多' }
 ];
 // 当前激活导航：由路由器路径决定（#/ → 生成；#/assets → 资产；#/canvas → 画布）
 const activeNav = computed(() => {
@@ -140,14 +133,15 @@ function clearAll() {
 
       <div class="rail-spacer"></div>
 
-      <n-tooltip v-for="(it, i) in railBottom" :key="'b' + i" placement="right" trigger="hover">
+      <!-- 账户点数：钱包图标 + 点数（当前为占位值，接入后端后由接口刷新） -->
+      <n-tooltip placement="right" trigger="hover">
         <template #trigger>
-          <n-button quaternary circle size="small" class="rail-btn small" @click="actions.toast(`「${it.label}」暂未开放`)">
-            <n-icon v-if="it.icon !== '30'" :size="17" :color="ICON.sub"><component :is="it.icon" /></n-icon>
-            <span v-else class="rail-text" :style="{ color: ICON.sub }">30</span>
-          </n-button>
+          <div class="rail-points" title="账户点数">
+            <n-icon :size="15" color="var(--accent)"><WalletOutline /></n-icon>
+            <span class="points-num" :style="{ color: ICON.sub }">{{ state.points }}</span>
+          </div>
         </template>
-        {{ it.label }}
+        账户点数
       </n-tooltip>
     </div>
 
@@ -253,6 +247,15 @@ function clearAll() {
 .rail-btn.small { width: 34px; height: 34px; }
 .rail-text { font-size: 12px; font-weight: 700; }
 .rail-spacer { flex: 1; }
+/* 账户点数（左下角）：钱包图标 + 点数 */
+.rail-points {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 2px; padding: 2px 0; user-select: none;
+}
+.points-num {
+  font-size: 9px; font-weight: 700; line-height: 1;
+  max-width: 42px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* 宽面板 */
 .side-panel {

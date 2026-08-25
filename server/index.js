@@ -5,7 +5,7 @@ import { sendJson } from './util.js';
 import { serveStatic } from './static.js';
 import { proxy } from './proxy.js';
 import { agentChat } from './agent.js';
-import { videoGenerate, serveVideoResult, serveVideoPoster } from './video.js';
+import { videoGenerate, serveVideoResult, serveVideoPoster, serveVideoTask } from './video.js';
 import { uploadRef, serveRef } from './refs.js';
 import { listLoginVideos, serveLoginVideo, initLoginVideos } from './loginpage.js';
 import {
@@ -52,6 +52,10 @@ const server = http.createServer(async (req, res) => {
     if (pathOnly === '/api/video/generate' && method === 'POST') return videoGenerate(req, res);
     if (pathOnly.startsWith('/api/video/poster/')) {
       return serveVideoPoster(req, res, pathOnly.slice('/api/video/poster/'.length));
+    }
+    // 生成任务状态查询（生成中刷新后前端轮询恢复：running/done/error）
+    if (pathOnly.startsWith('/api/video/tasks/')) {
+      return serveVideoTask(req, res, decodeURIComponent(pathOnly.slice('/api/video/tasks/'.length)));
     }
     if (pathOnly.startsWith('/api/video/result/')) {
       return serveVideoResult(req, res, pathOnly.slice('/api/video/result/'.length));

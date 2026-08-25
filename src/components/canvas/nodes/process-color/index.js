@@ -16,7 +16,7 @@ export default {
   inputs: [{ key: 'image', label: '图像' }],
   outputs: [{ key: 'image', label: '图像' }],
   link: {
-    'color.out': ['generate.image', 'resize.image', 'color.image']
+    'color.image': ['generate.image', 'resize.image', 'color.image']
   },
   data: () => ({ brightness: 100, contrast: 100, saturation: 100 }),
   view: NodeView,

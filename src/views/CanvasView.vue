@@ -177,18 +177,15 @@ function nodeIssue(n) {
     if (conn && (!n.data.files || !n.data.files.length)) return '未添加文件';
     return conn ? '' : '未连线';
   }
+  // 处理类（尺寸调整 / 色彩调整）：只提示是否接好线，数据流是否合理交给「运行工作流」按真实收集结果判定
+  if (n.type === 'resize' || n.type === 'color') {
+    return links.value.some(l => l.from === n.id) ? '' : '未连线';
+  }
   if (n.type === 'generate') {
     const pc = links.value.find(l => l.to === n.id && l.toPort === 'prompt');
     const src = pc ? nodeById(pc.from) : null;
     if (!pc || !src) return '缺文本';
     if (!String((src.data && src.data.text) || '').trim()) return '文本为空';
-    for (const port of ['image', 'video', 'audio']) {
-      const c = links.value.find(l => l.to === n.id && l.toPort === port);
-      if (c) {
-        const s = nodeById(c.from);
-        if (s && s.data && Array.isArray(s.data.files) && !s.data.files.length) return `${NODE_KIND_LABEL[port]}为空`;
-      }
-    }
     return '';
   }
   return '';
@@ -644,6 +641,19 @@ async function runWorkflow() {
   const img = refs.filter(f => f.kind === 'image').length;
   const vid = refs.filter(f => f.kind === 'video').length;
   const aud = refs.filter(f => f.kind === 'audio').length;
+
+  // —— 运行时数据流校验（基于真实收集结果，而非编辑时猜测）——
+  // 端口已连线，但沿整条链路（含 resize/color 处理链）实际取到 0 个真实文件 → 数据流不合理，立即阻断并定位
+  for (const port of ['image', 'video', 'audio']) {
+    const wired = links.value.some(l => l.to === gen.id && l.toPort === port);
+    if (!wired) continue;
+    const got = port === 'image' ? img : port === 'video' ? vid : aud;
+    if (!got) {
+      message.error(`「${NODE_KIND_LABEL[port]}」端口已连线，但沿链路实际取到 0 个${NODE_KIND_LABEL[port]}参考。请检查来源节点：是否添加了文件、处理链（尺寸/色彩）的上游是否有图像参考。`);
+      return;
+    }
+  }
+
   // 生成模式：手动指定优先，否则按连接参考自动判定（refError 会校验是否匹配）
   const manual = gen.data.mode && gen.data.mode !== 'auto' ? gen.data.mode : null;
   const mode = manual || computeMode(img, vid, aud);
@@ -908,16 +918,11 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- 连线：覆盖整张画布的 SVG（stage 像素坐标），节点之上用实心细线（无光晕） -->
+        <!-- 连线：覆盖整张画布的 SVG（stage 像素坐标），层级在节点（卡片）之上，实心细线（无箭头，无光晕） -->
         <svg class="cv-links-svg" :class="{ running }">
-          <defs>
-            <marker id="cv-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-              <path d="M0,0 L10,5 L0,10 z" class="eg-arrow" />
-            </marker>
-          </defs>
           <path
             v-for="r in routes" :key="'o' + r.id"
-            class="cv-link over" :d="edgePath(r.from, r.to)" marker-end="url(#cv-arrow)"
+            class="cv-link over" :d="edgePath(r.from, r.to)"
           />
           <path v-if="tempLink && tempLink.from" class="cv-link temp" :d="edgePath(tempLink.from, { x: tempLink.x, y: tempLink.y })" />
         </svg>
@@ -1091,23 +1096,23 @@ onBeforeUnmount(() => {
   width: 0; height: 0;
   transform-origin: 0 0;
   overflow: visible;
-  z-index: 2;
+  z-index: 1;
 }
 
 /* 连线：覆盖整张画布（stage 像素坐标）的 SVG，实心细线 + 小箭头，无柔光/光晕。
-   节点层（.cv-world z-index 2）在其上方，连线不会被裁剪。 */
+   连线层（.cv-links-svg z-index 2）层级高于节点层（.cv-world z-index 1），连线绘制在卡片之上。
+   pointer-events: none，不会拦截对下方卡片的拖拽/点击交互。 */
 .cv-links-svg {
   position: absolute;
   left: 0; top: 0;
   width: 100%; height: 100%;
   overflow: visible;
   pointer-events: none;
-  z-index: 1;
+  z-index: 2;
 }
-.cv-node { z-index: 2; }
+.cv-node { z-index: 1; }
 .cv-link { fill: none; }
 .cv-link.over { stroke: color-mix(in srgb, var(--accent) 85%, transparent); stroke-width: 2; }
-.eg-arrow { fill: color-mix(in srgb, var(--accent) 88%, transparent); }
 .cv-link.temp {
   stroke: var(--accent); stroke-width: 2;
   stroke-dasharray: 6 5;
@@ -1298,19 +1303,29 @@ onBeforeUnmount(() => {
   transition: background .15s, color .15s, border-color .15s;
 }
 .it-ic:hover { background: var(--surface-hover); color: var(--text1); border-color: var(--border-soft); }
+/* 主操作按钮：与全站一致——深灰实底 + accent 点缀（同模板生成按钮的克制语言），默认不抢眼，hover 才亮起强调色 */
 .it-run {
   margin-left: auto;
   display: flex; align-items: center; gap: 4px;
-  height: 24px; padding: 0 9px;
-  border: none; border-radius: 7px;
+  height: 24px; padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 7px;
   font-size: 11.5px; font-weight: 600;
-  color: color-mix(in srgb, var(--white) 96%, transparent);
-  background: linear-gradient(135deg, var(--accent-from), var(--accent-to));
+  line-height: 1;                /* 消除文本行盒与 icon 基线错位 */
+  color: var(--accent);
+  background: var(--control);
   cursor: pointer;
-  transition: filter .15s, opacity .15s;
+  transition: color .15s, background .15s, border-color .15s, opacity .15s, transform .05s;
 }
-.it-run:hover:not(:disabled) { filter: brightness(1.08); }
-.it-run:disabled { opacity: .85; cursor: default; }
+.it-run :deep(.n-icon) {
+  display: inline-flex;          /* 让 icon 自身 svg 在 1em 框内真正居中 */
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+.it-run:hover:not(:disabled) { background: var(--accent); color: var(--white); border-color: var(--accent-border); }
+.it-run:active:not(:disabled) { background: var(--accent-pressed); color: var(--white); border-color: var(--accent-pressed); transform: translateY(1px); }
+.it-run:disabled { opacity: .6; cursor: default; }
 
 .insp-head {
   display: flex; align-items: center; gap: 9px;

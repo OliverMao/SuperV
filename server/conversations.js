@@ -37,6 +37,8 @@ export function sanitizeConv(raw) {
     updatedAt: num(raw.updatedAt, now, 0, 1e15),
     prompt: str(raw.prompt, '', 5000),
     mode: MODE_WHITELIST.includes(raw.mode) ? raw.mode : 't2va',
+    videoTaskId: str(raw.videoTaskId, '', 80),       // 生成中刷新：后台任务的恢复凭证（完成后清空）
+    videoAnchorIndex: Number.isInteger(Number(raw.videoAnchorIndex)) ? Math.max(-1, Number(raw.videoAnchorIndex)) : -1,   // 任务对应智能体消息下标
     params: {
       resolution: str(p.resolution, '720p', 20),
       aspectRatio: str(p.aspectRatio, '16:9', 20),

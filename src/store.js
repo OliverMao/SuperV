@@ -5,6 +5,7 @@ import { message } from './naive.js';
 // ===== 历史对话：后端（server/）为唯一数据源 =====
 const HISTORY_API = '/api/conversations';
 const LEGACY_CONV_KEY = 'h3-web.conversations.v1';   // 旧版 localStorage key，仅用于一次性迁移
+const ACTIVE_CONV_KEY = 'h3-web.active-conv.v1';     // 最近活跃对话 id（刷新/重登后自动复原现场）
 
 // ===== 用户系统：token/用户信息存 localStorage，启动时向后端校验恢复 =====
 const AUTH_TOKEN_KEY = 'h3-web.auth.token';
@@ -79,6 +80,20 @@ function queueServerSync(id) {
 const submitDelete = (id) => { apiDelete(id).catch(() => {}); };
 const submitClear = () => { apiClear().catch(() => {}); };
 
+// 冲刷未落盘保存：清掉防抖计时器、立即把最近一次待同步的对话 PUT 到后端。
+// 在「页面刷新/关闭/切后台」瞬间调用，避免卡在 300ms 防抖窗口内导致最新生成结果丢失。
+function flushServerSync() {
+  if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+  const c = syncTargetId ? state.conversations.find(x => x.id === syncTargetId) : null;
+  if (c) { apiUpsert(c).catch(() => {}); }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushServerSync);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushServerSync();
+  });
+}
+
 // 一次性迁移：旧版 localStorage 数据上传到后端后清掉
 async function migrateLegacy() {
   let legacy = [];
@@ -98,6 +113,10 @@ async function migrateLegacy() {
 
 function convUid() {
   return 'conv_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+// 记录最近活跃对话 id（localStorage）：刷新/重登后自动复原，避免落地空白页
+function rememberActiveConv(id) {
+  try { localStorage.setItem(ACTIVE_CONV_KEY, id || ''); } catch (_) {}
 }
 function titleFromPrompt(p) {
   // 本地标题提炼：清洗后截取 ≤18 字，优先在首个标点处断句，更接近总结而非硬切
@@ -180,6 +199,8 @@ export const state = reactive({
   generating: false,
   pendingConfirm: null,      // 高质量生成的聊天内确认 { prompt, anchor }（前端显示，不落库）
   progressText: '',          // 生成中（SSE heartbeat）实时进度文案
+  videoTaskId: '',           // 当前对话正在进行的生成任务 id（服务端登记；生成中刷新后可恢复/查询）
+  videoAnchorIndex: -1,      // 任务对应的智能体消息下标（恢复完成后把视频挂回那条消息）
   resultVideoUrl: '',
   currentMeta: '',
   history: [],               // 当前对话的作品结果 { url, label, meta }
@@ -195,7 +216,8 @@ export const state = reactive({
   // ---- 用户系统（后端 /api/auth/*；登录后才能进入创作/资产页）----
   user: null,                // { id, username, nickname, createdAt }；null = 未登录
   token: '',                 // 登录令牌（Bearer）
-  authLoaded: false          // 启动时是否已完成 token 校验（避免登录页/主界面闪现）
+  authLoaded: false,         // 启动时是否已完成 token 校验（避免登录页/主界面闪现）
+  points: 1000               // 账户点数（暂无后端接口，占位默认值；接入后由接口刷新）
 });
 
 // ===== 派生取值 =====
@@ -253,6 +275,7 @@ export const actions = {
     // 清空上个用户的对话与创作现场，避免切账号串数据
     state.conversations = [];
     state.convId = null;
+    rememberActiveConv('');
     state.agentTurns = [];
     state.agentSessionId = '';
     state.agentTitleApplied = false;
@@ -284,6 +307,7 @@ export const actions = {
   newChat() {
     if (state.convId) actions.persistConversation();   // 先落盘当前对话收尾
     state.convId = null;
+    rememberActiveConv('');   // 显式开新对话：刷新后不再自动翻开旧现场
     state.prompt = '';
     state.resultVideoUrl = '';
     state.currentMeta = '';
@@ -313,11 +337,13 @@ export const actions = {
         id: convUid(), title: '新对话', titleAuto: true,
         createdAt: Date.now(), updatedAt: Date.now(),
         prompt: '', mode: 't2va', params: snapshotParams(), refs: [],
-        turns: [], results: []
+        turns: [], results: [],
+        videoTaskId: '', videoAnchorIndex: -1
       };
       state.conversations.unshift(c);
       state.convId = c.id;
       queueServerSync(c.id);
+      rememberActiveConv(c.id);
     }
     return c;
   },
@@ -335,6 +361,8 @@ export const actions = {
     c.refs = snapshotRefs();
     c.turns = state.agentTurns.map(cloneTurn);
     c.results = state.history.map(h => ({ url: h.url, label: h.label, meta: h.meta }));
+    c.videoTaskId = state.videoTaskId || '';
+    c.videoAnchorIndex = Number.isInteger(state.videoAnchorIndex) ? state.videoAnchorIndex : -1;
     c.updatedAt = Date.now();
     // 标题规则：agent 对话的标题一律由智能体总结（applyAgentTitle）在每轮完成后更新，
     // 用户发消息那一刻不改标题；无智能体对话（手动模式）才用输入本地归纳兜底
@@ -364,6 +392,10 @@ export const actions = {
       if (Array.isArray(list)) {
         state.conversations = list;
         try { localStorage.removeItem(LEGACY_CONV_KEY); } catch (_) {}
+        // 刷新/重登后自动复原最近打开的对话（含刚生成的视频结果），避免落地空白页看着像是结果丢失
+        let last = '';
+        try { last = localStorage.getItem(ACTIVE_CONV_KEY) || ''; } catch (_) {}
+        if (last && list.some(c => c.id === last)) actions.openConversation(last);
         return list.length;
       }
     } catch (e) {
@@ -388,6 +420,9 @@ export const actions = {
       kind: r.kind, id: r.id || '', restored: true
     }));
     state.prompt = c.prompt || '';
+    // 恢复对话：若上次生成任务尚未完成，取其恢复凭证（生成中刷新后可继续等待/取回结果）
+    state.videoTaskId = c.videoTaskId || '';
+    state.videoAnchorIndex = Number.isInteger(c.videoAnchorIndex) ? c.videoAnchorIndex : -1;
     state.agentTurns = (c.turns || []).map(cloneTurn);
     state.agentTitleApplied = false;   // 新会话：等智能体重新总结标题
     state.pendingConfirm = null;
@@ -395,6 +430,7 @@ export const actions = {
     state.agentActive = state.agentTurns.length > 0;
     state.agentSessionId = (c.id || '') + '_a';
     state.convId = c.id;
+    rememberActiveConv(c.id);
     state.history = (c.results || []).map(h => ({ url: h.url, label: h.label, meta: h.meta }));
     const p = c.params || {};
     if (p.resolution) state.resolution = p.resolution;
@@ -410,6 +446,8 @@ export const actions = {
     if (c.mode && MODES[c.mode]) state.mode = c.mode;
     state.view = 'create';
     if (state.history.length) actions.showResult(state.history[0].url, state.history[0].meta);
+    // 上次生成尚未完成 → 轮询任务直到拿到结果/失败（进度秒数由后端开始时间戳无缝衔接，用户无感）
+    if (state.videoTaskId) actions.resumeTask(state.videoTaskId);
   },
   renameConversation(id, title) {
     const c = state.conversations.find(x => x.id === id);
@@ -426,6 +464,7 @@ export const actions = {
     state.conversations.splice(i, 1);
     if (state.convId === id) {
       state.convId = null;
+      rememberActiveConv('');
       state.refs.forEach(revokeRefUrl);
       state.refs = [];
       state.agentTurns = [];
@@ -443,6 +482,7 @@ export const actions = {
   clearConversations() {
     state.conversations = [];
     state.convId = null;
+    rememberActiveConv('');
     state.agentTurns = [];
     state.agentSessionId = '';
     state.history = [];
@@ -622,6 +662,74 @@ export const actions = {
     if (ok && p) actions.generate(p.prompt, p.anchor, true);
   },
 
+  // 恢复「生成中刷新」断掉的任务：与正常生成完全一致地继续显示进度（秒数从任务开始时间戳算起），
+  // 完成后走正常上架流程并提示真实耗时。由 openConversation 复原对话时自动调用，无需用户感知。
+  resumeTask(taskId) {
+    if (!taskId) return;
+    const anchorIndex = state.videoAnchorIndex;
+    let baseMs = Date.now();          // 任务开始时间戳（精准值来自后端任务记录，先本地近似再对齐）
+    let first = true;
+    let ticker = null;
+    const tick = () => {
+      if (state.videoTaskId !== taskId) return;
+      state.progressText = `已等待 ${Math.max(0, Math.floor((Date.now() - baseMs) / 1000))}s…`;
+    };
+    const ensureTick = () => {
+      if (ticker) return;
+      tick();
+      ticker = setInterval(tick, 1000);
+    };
+    const stopTick = () => { if (ticker) { clearInterval(ticker); ticker = null; } };
+
+    const poll = async () => {
+      if (state.videoTaskId !== taskId) { stopTick(); return; }   // 已切换对话 / 已另起生成
+      let data = null, ok = false;
+      try {
+        const resp = await fetch('/api/video/tasks/' + encodeURIComponent(taskId));
+        data = await resp.json().catch(() => ({}));
+        ok = resp.ok;
+      } catch (_) {}
+      if (state.videoTaskId !== taskId) { stopTick(); return; }
+      if (first && ok && Number(data.createdAt)) {
+        baseMs = Number(data.createdAt);   // 对齐真实开始时间，刷新后秒数无缝衔接
+      }
+      first = false;
+      const st = data && data.status;
+      if (ok && st === 'done' && data.url) {
+        stopTick();
+        state.generating = false;
+        state.progressText = '';
+        const endMs = Number(data.finishedAt || data.updatedAt) || baseMs;
+        const secs = (Math.max(0, endMs - baseMs) / 1000).toFixed(1);
+        const meta = `${getters.modeLabel()} · ${state.width}×${state.height} · ${state.steps}步 · ${state.duration}s · ${secs}s`;
+        let anchor = null;
+        if (anchorIndex >= 0 && state.agentTurns[anchorIndex] && state.agentTurns[anchorIndex].role === 'assistant') anchor = state.agentTurns[anchorIndex];
+        state.videoTaskId = '';
+        state.videoAnchorIndex = -1;
+        actions.showResult(data.url, meta);
+        actions.addToHistory(data.url, meta, anchor);     // 落盘同时清掉任务凭证
+        actions.registerAsset({ url: data.url, meta, prompt: state.prompt });
+        message.success(`生成成功！耗时 ${secs}s`);
+      } else if (ok && st === 'error') {
+        stopTick();
+        state.generating = false;
+        state.progressText = '';
+        state.videoTaskId = '';
+        state.videoAnchorIndex = -1;
+        actions.persistConversation();
+        message.error('视频生成失败：' + (data.error || '未知错误'));
+      } else {
+        // 仍运行中 / 任务暂不可查：保持「已等待 Xs…」进度并继续轮询
+        ensureTick();
+        setTimeout(poll, ok ? 4000 : 5000);
+      }
+    };
+
+    state.generating = true;
+    ensureTick();        // 立即显示「已等待 Xs…」（先用本地时间近似，拿到后端时间戳后自动对齐）
+    poll();
+  },
+
   // ---- 生成 ----
   // promptOverride 可选：agent 自动生成时直接携带优化后的提示词；anchor 为生成结果的挂载点（智能体消息）
   // skipConfirm：已从聊天里确认过，直接生成（避开二次确认）
@@ -631,6 +739,7 @@ export const actions = {
     if (!prompt) { message.error('请输入 Prompt'); return; }
     const refErr = actions.validateRefs();
     if (refErr) { message.error(refErr); return; }
+    const anchorIndex = anchor ? state.agentTurns.indexOf(anchor) : -1;   // 任务完成/恢复时把视频挂回该条消息
 
     // 高质量档（步数 > 5，如「验证」25 步、「发布」50 步）需确认后再生成：
     // 不用弹窗，把确认写进聊天线程（前端显示，不落库），点「确认生成」才真正调用
@@ -721,7 +830,11 @@ export const actions = {
           if (!dataLine) continue;
           let ev = {};
           try { ev = JSON.parse(dataLine.slice(5).trim()); } catch (_) { continue; }
-          if (ev.type === 'heartbeat') {
+          if (ev.type === 'start') {
+            state.videoTaskId = ev.taskId || '';
+            state.videoAnchorIndex = anchorIndex;
+            actions.persistConversation();   // 任务 id 落库：此刻刷新，重开后也能恢复/查询状态
+          } else if (ev.type === 'heartbeat') {
             upstreamElapsed = ev.elapsed;   // 仅同步更精确耗时，展示仍由本地秒表驱动
           } else if (ev.type === 'done') {
             url = ev.url || '';
@@ -735,11 +848,19 @@ export const actions = {
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
       const meta = `${getters.modeLabel()} · ${state.width}×${state.height} · ${state.steps}步 · ${state.duration}s · ${elapsed}s`;
+      state.videoTaskId = '';          // 任务已完成：清掉恢复凭证（addToHistory 落盘时同步清掉）
+      state.videoAnchorIndex = -1;
       actions.showResult(url, meta);
       actions.addToHistory(url, meta, anchor);
       actions.registerAsset({ url, meta, prompt });   // 资产独立登记（与对话解耦：删对话不影响资产，删资产不影响对话内播放）
       message.success(`生成成功！耗时 ${elapsed}s`);
     } catch (err) {
+      // 请求异常（4xx / 上游错误）：清掉恢复凭证，避免刷新后反复恢复一个失败/不存在的任务
+      if (state.videoTaskId) {
+        state.videoTaskId = '';
+        state.videoAnchorIndex = -1;
+        actions.persistConversation();
+      }
       message.error(`请求失败: ${err.message}`);
     } finally {
       clearInterval(ticker);

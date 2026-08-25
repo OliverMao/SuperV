@@ -130,6 +130,39 @@ function cleanupVideos() {
   } catch (_) {}
 }
 
+// ===== 生成任务登记（服务端）=====
+// 前端在「生成中刷新/关页」时，只断开 SSE 连接，不再中止上游生成：
+// 任务继续在后台完成，结果写入本任务表，前端重开页面后通过 GET /api/video/tasks/:id 轮询恢复。
+const TASKS = new Map();                 // taskId -> { taskId, status: running|done|error, url, error, referenceIds, createdAt, updatedAt }
+const TASK_TTL_MS = 12 * 60 * 60 * 1000; // 任务记录保留 12 小时（成片文件本身另有 7 天 TTL）
+function pruneTasks() {
+  const cutoff = Date.now() - TASK_TTL_MS;
+  for (const [id, t] of TASKS) if (t.updatedAt < cutoff) TASKS.delete(id);
+}
+function createTask(referenceIds) {
+  pruneTasks();
+  const taskId = 'task_' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
+  const now = Date.now();
+  const t = { taskId, status: 'running', url: '', error: '', referenceIds, createdAt: now, updatedAt: now, finishedAt: 0 };
+  TASKS.set(taskId, t);
+  return t;
+}
+function saveTask(taskId, patch) {
+  const t = TASKS.get(taskId);
+  if (t) { Object.assign(t, patch); t.updatedAt = Date.now(); }
+}
+// GET /api/video/tasks/:taskId → 查询生成任务状态（running/done/error），供前端刷新后轮询恢复
+//   200  { taskId, status, url, error, referenceIds, createdAt, updatedAt }
+//   404  { error }（任务不存在或已过期）
+export function serveVideoTask(req, res, taskId) {
+  const t = TASKS.get(taskId);
+  if (!t) return sendJson(res, 404, { error: '任务不存在或已过期' });
+  return sendJson(res, 200, {
+    taskId: t.taskId, status: t.status, url: t.url, error: t.error,
+    referenceIds: t.referenceIds || [], createdAt: t.createdAt, updatedAt: t.updatedAt, finishedAt: t.finishedAt || 0
+  });
+}
+
 // ===== POST /api/video/generate：Vue(JSON) ↔ SSE ↔ 上游同步接口 =====
 // 与旧版不同：不再让前端直接传 multipart。前端先把参考文件上传到后端缓存（/api/refs，拿到 id），
 // 请求只带 JSON（参数 + reference_ids）；这里从缓存取回参考文件重新拼 multipart 转给上游同步接口
@@ -170,6 +203,10 @@ export async function videoGenerate(req, res) {
   const refFiles = resolveRefParts(referenceIds);
   const { body: mBody, boundary } = buildMultipart(fields, refFiles);
 
+  // 为本次生成登记服务端任务：即使前端刷新/断连，任务也继续在后台完成，结果可通过 GET /api/video/tasks/:id 查到
+  const task = createTask(referenceIds);
+  const taskId = task.taskId;
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache',
@@ -177,6 +214,7 @@ export async function videoGenerate(req, res) {
     'X-Accel-Buffering': 'no'
   });
   const send = (obj) => { try { res.write(`data: ${JSON.stringify(obj)}\n\n`); } catch (_) {} };
+  send({ type: 'start', taskId });   // 首帧：告知前端任务 id（前端落库，刷新后可恢复/查询状态）
 
   const t0 = Date.now();
   let finished = false;
@@ -187,7 +225,7 @@ export async function videoGenerate(req, res) {
     if (finished) return;
     finished = true;
     clearInterval(hbTimer);
-    try { res.end(); } catch (_) {}
+    try { if (!res.destroyed && !res.writableEnded) res.end(); } catch (_) {}
   };
 
   // 请求体由后端拼好（字段 + 缓存参考文件），不再依赖客户端透传
@@ -204,52 +242,63 @@ export async function videoGenerate(req, res) {
     pres.on('end', async () => {
       const resBody = Buffer.concat(chunks);
       const ct = (pres.headers['content-type'] || '').toLowerCase();
-      if (finished) return;
+      let doneUrl = '', doneId = null, doneError = '';
       if (pres.statusCode >= 400) {
         let msg = `上游 HTTP ${pres.statusCode}`;
         try { msg = JSON.parse(resBody.toString()).error?.message || msg; } catch (_) {}
-        send({ type: 'error', message: msg });
-        finish();
+        doneError = msg;
         log(`[video] upstream error ${pres.statusCode} ${msg}`);
-        return;
-      }
-      if (ct.includes('video/mp4') || ct.includes('application/octet-stream')) {
-        let file;
-        try { file = await saveVideo(resBody); }
-        catch (e) { send({ type: 'error', message: '视频落盘失败: ' + (e && e.message || e) }); finish(); return; }
-        send({ type: 'done', url: '/api/video/result/' + file.name, id: file.name.replace('.mp4', ''), reference_ids: referenceIds });
-        finish();
-        log(`[video] done ${file.name} ${resBody.length}B ${Date.now() - t0}ms`);
+      } else if (ct.includes('video/mp4') || ct.includes('application/octet-stream')) {
+        try {
+          const file = await saveVideo(resBody);
+          doneUrl = '/api/video/result/' + file.name;
+          doneId = file.name.replace('.mp4', '');
+          log(`[video] done ${file.name} ${resBody.length}B ${Date.now() - t0}ms`);
+        } catch (e) { doneError = '视频落盘失败: ' + (e && e.message || e); }
       } else {
         let json = {};
         try { json = JSON.parse(resBody.toString() || '{}'); } catch (_) {}
         if (json.video_url) {
-          send({ type: 'done', url: json.video_url, id: null, reference_ids: referenceIds });
-          finish();
+          doneUrl = json.video_url;
         } else if (json.video_base64) {
-          let file;
-          try { file = await saveVideo(Buffer.from(json.video_base64, 'base64')); }
-          catch (e) { send({ type: 'error', message: '视频落盘失败: ' + (e && e.message || e) }); finish(); return; }
-          send({ type: 'done', url: '/api/video/result/' + file.name, id: file.name.replace('.mp4', ''), reference_ids: referenceIds });
-          finish();
+          try {
+            const file = await saveVideo(Buffer.from(json.video_base64, 'base64'));
+            doneUrl = '/api/video/result/' + file.name;
+            doneId = file.name.replace('.mp4', '');
+          } catch (e) { doneError = '视频落盘失败: ' + (e && e.message || e); }
         } else {
-          send({ type: 'error', message: `未知响应格式: ${resBody.toString().slice(0, 300)}` });
-          finish();
+          doneError = `未知响应格式: ${resBody.toString().slice(0, 300)}`;
         }
       }
+      // 无论客户端是否断开，先把结果登记到任务表（刷新后用 GET /api/video/tasks/:id 也能取回）
+      const fin = Date.now();
+      if (doneError) saveTask(taskId, { status: 'error', error: doneError, finishedAt: fin });
+      else saveTask(taskId, { status: 'done', url: doneUrl, finishedAt: fin });
+      // SSE 连接仍存活才实时推送；已断开则任务表兜底
+      if (!finished) {
+        if (doneError) send({ type: 'error', message: doneError });
+        else send({ type: 'done', url: doneUrl, id: doneId, reference_ids: referenceIds });
+      }
+      finish();
     });
-    pres.on('error', (err) => { send({ type: 'error', message: '上游读取失败: ' + err.message }); finish(); });
+    pres.on('error', (err) => {
+      saveTask(taskId, { status: 'error', error: '上游读取失败: ' + err.message, finishedAt: Date.now() });
+      if (!finished) send({ type: 'error', message: '上游读取失败: ' + err.message });
+      finish();
+    });
   });
 
   preq.on('error', (err) => {
-    if (!finished) { send({ type: 'error', message: '上游服务不可用: ' + err.message }); finish(); }
-    else { try { res.destroy(); } catch (_) {} }
-  });
-  res.on('close', () => {   // 客户端断开 → 中断上游请求
-    if (!res.writableEnded) { try { preq.destroy(); } catch (_) {} }
+    saveTask(taskId, { status: 'error', error: '上游服务不可用: ' + err.message, finishedAt: Date.now() });
+    if (!finished) send({ type: 'error', message: '上游服务不可用: ' + err.message });
     finish();
   });
-  req.on('error', () => { try { preq.destroy(); } catch (_) {} });
+  res.on('close', () => {
+    // 客户端断开（刷新/关页）：只收尾 SSE 侧，绝不销毁上游请求 —— 生成继续在后台跑，
+    // 结果写入任务表，前端重开页面后通过 GET /api/video/tasks/:id 轮询恢复
+    finish();
+  });
+  req.on('error', () => { /* 客户端请求异常同样只收尾 SSE，后台任务继续 */ finish(); });
   preq.end(mBody);
 }
 

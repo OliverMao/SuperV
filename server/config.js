@@ -5,9 +5,27 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 
+// 端口优先级：命令 --port <n>  > 环境变量 PORT  >  默认 18090
+function pickPort() {
+  const args = process.argv || [];
+  for (let i = 0; i < args.length - 1; i++) {
+    if (args[i] === '--port') {
+      const v = parseInt(args[i + 1], 10);
+      if (v > 0) return v;
+    }
+  }
+  for (const a of args) {
+    if (a.startsWith('--port=')) {
+      const v = parseInt(a.slice(7), 10);
+      if (v > 0) return v;
+    }
+  }
+  return parseInt(process.env.PORT || '18090', 10);
+}
+
 // 全部路径/参数集中在这里，避免散落
 export const CONFIG = {
-  port: parseInt(process.env.PORT || '18090', 10),
+  port: pickPort(),
   upstream: (process.env.UPSTREAM || 'http://10.127.48.252:32465').replace(/\/+$/, ''),
 
   // 静态前端（Vue 构建产物）
@@ -33,6 +51,10 @@ export const CONFIG = {
   dataDir: path.join(__dirname, 'data'),
   convFile: path.join(__dirname, 'data', 'conversations.json'),
   logFile: path.join(__dirname, 'data', 'server.log'),
+
+  // 用户账户 + 登录会话（token）持久化：重启不丢账号、不强制登出（token 7 天 TTL 到期自动清理）
+  userFile: path.join(__dirname, 'data', 'users.json'),
+  sessionFile: path.join(__dirname, 'data', 'sessions.json'),
 
   // pi 智能体工作目录（仍在项目根 agent/，与开发 pi 隔离）
   agentDir: path.join(ROOT, 'agent'),
