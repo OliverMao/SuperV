@@ -5,11 +5,13 @@ import { sendJson } from './util.js';
 import { serveStatic } from './static.js';
 import { proxy } from './proxy.js';
 import { agentChat } from './agent.js';
-import { videoGenerate, serveVideoResult } from './video.js';
+import { videoGenerate, serveVideoResult, serveVideoPoster } from './video.js';
+import { uploadRef, serveRef } from './refs.js';
 import {
   listConversations, upsertConversation, deleteConversation, clearConversations
 } from './conversations.js';
 import { listAssets, createAsset, deleteAsset } from './assets.js';
+import { register, login, logout, me } from './users.js';
 
 // ---------- 路由 ----------
 const server = http.createServer(async (req, res) => {
@@ -19,33 +21,56 @@ const server = http.createServer(async (req, res) => {
   });
 
   const url = req.url || '/';
-  const method = req.method || 'GET';
+  const method = (req.method || 'GET').toUpperCase();
+  const pathOnly = url.split('?')[0];   // 路由匹配用纯 path（input_references 上传带 query 参数）
 
   try {
+    // 用户系统（账户表先写成变量）；前端需登录后才能进入创作/资产页
+    //   POST /api/auth/register → 注册（成功直接发放 token）
+    //   POST /api/auth/login    → 登录，返回 { token, user }
+    //   POST /api/auth/logout   → 注销（token 失效）
+    //   GET  /api/auth/me       → 校验 token 返回当前用户（启动恢复登录态）
+    if (pathOnly === '/api/auth/register' && method === 'POST') return register(req, res);
+    if (pathOnly === '/api/auth/login' && method === 'POST') return login(req, res);
+    if (pathOnly === '/api/auth/logout' && method === 'POST') return logout(req, res);
+    if (pathOnly === '/api/auth/me' && method === 'GET') return me(req, res);
+
     // 智能体对话（SSE，pi SDK）
-    if (url === '/api/agent/chat' && method === 'POST') return agentChat(req, res);
+    if (pathOnly === '/api/agent/chat' && method === 'POST') return agentChat(req, res);
+
+    // 参考文件缓存（上传后按内容哈希存盘，生成时按 id 复用；复原会话可展示/预览，无需重传）
+    //   POST /api/refs?name=&kind=  → 上传一个参考文件（raw body），返回 { id, name, kind }
+    //   GET  /api/refs/<id>         → 交付缓存的参考文件（带 Range，供展示/预览）
+    if (pathOnly === '/api/refs' && method === 'POST') return uploadRef(req, res);
+    if (pathOnly.startsWith('/api/refs/')) {
+      const id = decodeURIComponent(pathOnly.slice('/api/refs/'.length));
+      return serveRef(req, res, id);
+    }
 
     // 视频生成（SSE，桥接上游同步接口）
-    if (url === '/api/video/generate' && method === 'POST') return videoGenerate(req, res);
-    if (url.startsWith('/api/video/result/')) {
-      return serveVideoResult(req, res, url.slice('/api/video/result/'.length));
+    if (pathOnly === '/api/video/generate' && method === 'POST') return videoGenerate(req, res);
+    if (pathOnly.startsWith('/api/video/poster/')) {
+      return serveVideoPoster(req, res, pathOnly.slice('/api/video/poster/'.length));
+    }
+    if (pathOnly.startsWith('/api/video/result/')) {
+      return serveVideoResult(req, res, pathOnly.slice('/api/video/result/'.length));
     }
 
     // 资产（独立于对话的资产库：删除对话不影响资产；删除资产不影响对话内视频播放）
     //   GET    /api/assets       → 列出全部资产
     //   POST   /api/assets       → 生成成功后登记一条资产（同 URL 幂等更新）
     //   DELETE /api/assets/:id   → 移除资产记录（保留 mp4 文件）
-    if (url === '/api/assets' && method === 'GET') return listAssets(req, res);
-    if (url === '/api/assets' && method === 'POST') return createAsset(req, res);
-    if (url.startsWith('/api/assets/')) {
-      const id = decodeURIComponent(url.slice('/api/assets/'.length));
+    if (pathOnly === '/api/assets' && method === 'GET') return listAssets(req, res);
+    if (pathOnly === '/api/assets' && method === 'POST') return createAsset(req, res);
+    if (pathOnly.startsWith('/api/assets/')) {
+      const id = decodeURIComponent(pathOnly.slice('/api/assets/'.length));
       if (id && method === 'DELETE') return deleteAsset(req, res, id);
       return sendJson(res, 405, { error: 'Method Not Allowed' });
     }
 
     // 历史对话（后端 JSON 持久化，唯一数据源）
-    if (url.startsWith('/api/conversations')) {
-      const rest = url.slice('/api/conversations'.length).replace(/\/+$/, '');
+    if (pathOnly.startsWith('/api/conversations')) {
+      const rest = pathOnly.slice('/api/conversations'.length).replace(/\/+$/, '');
       if (rest === '') {
         if (method === 'GET') return listConversations(req, res);
         if (method === 'DELETE') return clearConversations(req, res);
@@ -58,7 +83,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 上游 vLLM 代理
-    if (url.startsWith('/v1/')) return proxy(req, res);
+    if (pathOnly.startsWith('/v1/')) return proxy(req, res);
 
     // 静态前端
     return serveStatic(req, res, url);

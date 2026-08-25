@@ -39,3 +39,16 @@ body {
 /* Naive UI 下拉菜单文字 */
 .n-dropdown .n-dropdown-option-body { font-size: 13px; }
 .n-dropdown .n-dropdown-option-body__label { font-size: 13px; }
+
+/* ===== Toast（message 弹窗）样式优化 ===== */
+/* 深色玻璃：半透明底 + 背景模糊 */
+.n-message {
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+}
+
+/* 收起时轻微缩小的细节过渡（naive-ui 默认已带 scale(0.85)，这里补一个更柔和的
+   进入动画感受：缩放从 0.96 到 1，配合原 fade-in-height-expand） */
+.n-message-wrapper {
+  transform-origin: top center;
+}

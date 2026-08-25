@@ -5,6 +5,13 @@ import { CONFIG } from './config.js';
 import { log } from './logger.js';
 import { sendJson } from './util.js';
 
+// 传给 pi 的任何文本都剔除「生成的视频」痕迹：只认本应用的成片交付地址
+// （/api/video/result/*.mp4 及其配套预览图 /api/video/poster/*.jpg）。
+// 生成结果是上一步的输出，不属于下一步对话的输入，绝不能进入 pi 上下文。
+function maskGeneratedVideos(text) {
+  return String(text || '').replace(/\/api\/video\/(?:result|poster)\/[A-Za-z0-9_.]+(?:\.(?:mp4|webm|m4v|mov|jpg))?\b/gi, '<已省略生成的成片>');
+}
+
 // 使用本机已安装的全局 pi SDK（与 pi CLI 同一份，不另装本地副本）
 const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager } = await import(pathToFileURL(CONFIG.piSdkEntry).href);
 
@@ -89,6 +96,7 @@ function buildAgentSystem(refs, historyText = '', configText = '') {
 ${modeTable}
 
 【模式判定要点（非常重要，务必遵守）】
+- 可选 mode **只允许**以下 7 个值之一：t2va / first_frame / first_last / image / image_audio / video / mixed。绝不能输出 film、movie 等任何其他英文单词，也不能用中文或其他模式名；输出 JSON 的 mode 字段必须严格等于这 7 个之一。
 - 一张图既可以用于 first_frame 也可以用于 image，**完全取决于用户意图**：
   · first_frame（FL2VA）：把这张图当作输出视频的「第 1 帧」起点，画面从这张图开始动起来（首帧引导）；
   · image（Ref2VA）：把这张图当作「角色 / 主体 / 风格参考」，要求整支视频保持该角色/主体的形象一致（角色引导 / 角色一致性）。
@@ -129,7 +137,7 @@ export function agentChat(req, res) {
     const historyText = conversation
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.content || '').trim())
       .slice(-14)
-      .map(m => `${m.role === 'user' ? '用户' : '智能体'}：${String(m.content || '').slice(0, 600)}`)
+      .map(m => `${m.role === 'user' ? '用户' : '智能体'}：${maskGeneratedVideos(m.content).slice(0, 600)}`)
       .join('\n');
     if (!content) { sendJson(res, 400, { error: '内容为空' }); return; }
 
@@ -179,11 +187,11 @@ export function agentChat(req, res) {
     log(`[agent] pi → session=${sessionId} model=${CONFIG.agentModel} refs=${refs.length}`);
     // 把用户当前配置与已上传参考同步进本轮消息，确保中途改配置/纠正模式意图（如「不是首图，是角色参考」）也能立即生效
     const refLine = refs.length ? `【当前已上传参考】${refs.map(r => `${r.name || '(未命名)'}（${r.kind === 'image' ? '图片' : r.kind === 'video' ? '视频' : r.kind === 'audio' ? '音频' : (r.kind || '参考')}）`).join('、')}` : '';
-    const promptContent = [
+    const promptContent = maskGeneratedVideos([
       configText ? `【当前生成配置】${configText}` : '',
       refLine,
       `用户消息：${content}`
-    ].filter(Boolean).join('\n');
+    ].filter(Boolean).join('\n'));
     try {
       await session.prompt(promptContent);   // 阻塞至本轮结束（思考/工具/文本事件已通过 subscribe 实时推送）
     } catch (e) {

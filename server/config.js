@@ -18,6 +18,14 @@ export const CONFIG = {
   videoDir: path.join(__dirname, 'data', 'videos'),
   videoTtlMs: 7 * 24 * 60 * 60 * 1000,
 
+  // 视频预览图抽帧（ffmpeg/ffprobe；默认走系统 PATH——Windows 确保 D:\FFmpeg\bin 在 PATH，或用 FFMPEG_PATH / FFPROBE_PATH 指定）
+  ffmpeg: process.env.FFMPEG_PATH || 'ffmpeg',
+  ffprobe: process.env.FFPROBE_PATH || 'ffprobe',
+
+  // 参考文件缓存（上传后按内容哈希去重存盘，对话复原/再次生成时按 id 复用，无需重新上传）
+  refDir: path.join(__dirname, 'data', 'refs'),
+  refTtlMs: 30 * 24 * 60 * 60 * 1000,
+
   // 历史对话 JSON 存储（后端为唯一数据源）
   dataDir: path.join(__dirname, 'data'),
   convFile: path.join(__dirname, 'data', 'conversations.json'),

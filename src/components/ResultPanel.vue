@@ -3,6 +3,7 @@ import { ref, watch, nextTick } from 'vue';
 import { NTag, NButton, NIcon } from 'naive-ui';
 import { CloseOutline } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
+import VideoThumb from './VideoThumb.vue';
 
 const videoEl = ref(null);
 
@@ -37,7 +38,7 @@ watch(() => state.resultVideoUrl, () => {
           :class="{ active: item.url === state.resultVideoUrl }"
           @click="actions.selectHistory(item)"
         >
-          <video :src="item.url" muted preload="metadata"></video>
+          <VideoThumb :url="item.url" />
           <div class="h-label">{{ item.label }}</div>
           <n-button quaternary circle size="tiny" class="h-del" @click.stop="actions.removeHistory(i)" title="删除">
             <n-icon :size="12"><CloseOutline /></n-icon>
@@ -55,7 +56,7 @@ watch(() => state.resultVideoUrl, () => {
   padding: 80px 0; font-size: 14px; color: #9aa0ab;
 }
 .loading-row { display: flex; align-items: center; gap: 10px; }
-.progress-text { font-size: 12px; color: #6a707c; font-variant-numeric: tabular-nums; }
+.progress-text { font-size: 13px; color: #8a909c; font-weight: 500; font-variant-numeric: tabular-nums; }
 .video-card {
   border-radius: 14px; overflow: hidden; background: #000;
   border: 1px solid #22252d; box-shadow: 0 8px 30px rgba(0,0,0,.5);
@@ -75,6 +76,7 @@ watch(() => state.resultVideoUrl, () => {
 .history-card:hover { border-color: #2a2d36; }
 .history-card.active { border-color: #38bdf8; }
 .history-card video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
+.history-card :deep(.vthumb) { aspect-ratio: 16 / 9; object-fit: cover; }
 .history-card .h-label {
   position: absolute; left: 0; right: 0; bottom: 0;
   padding: 14px 6px 4px; font-size: 10px; color: #fff;

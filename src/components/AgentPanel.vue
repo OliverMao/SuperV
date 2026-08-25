@@ -4,6 +4,7 @@ import { NButton, NIcon, NInput } from 'naive-ui';
 import { AddOutline, SendOutline, SparklesOutline } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
 import { MODES } from '../config.js';
+import VideoThumb from './VideoThumb.vue';
 
 // 一个对话 = 一个 pi session（放项目 agent/.pi/sessions/ 下），多轮共用同一 sessionId。
 // 对话轮次持久化在 store（state.agentTurns），随会话一起存储/复原。
@@ -299,7 +300,7 @@ defineExpose({ running, sendTurn });
               :title="'点击放大查看 ▶ ' + t.video.meta"
               @click="openVideo(t.video)"
             >
-              <video :src="t.video.url" playsinline preload="metadata" muted class="gen-video"></video>
+              <VideoThumb :url="t.video.url" class="gen-video" />
               <span class="gen-play">▶</span>
               <div class="gen-meta">{{ t.video.meta }}</div>
             </div>
@@ -474,6 +475,7 @@ defineExpose({ running, sendTurn });
   border-radius: 6px; background: #000; display: block;
   object-fit: contain; cursor: zoom-in;
 }
+.gen-item :deep(.vthumb) { max-height: 100px; border-radius: 6px; object-fit: contain; cursor: zoom-in; }
 .gen-play {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   font-size: 24px; color: rgba(255,255,255,.9); text-shadow: 0 1px 5px rgba(0,0,0,.7);

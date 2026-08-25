@@ -1,18 +1,43 @@
 <script setup>
-import { h } from 'vue';
-import { NButton, NIcon } from 'naive-ui';
-import { PersonOutline } from '@vicons/ionicons5';
-import { actions } from '../store.js';
+import { h, ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { NButton, NIcon, NDropdown, NA } from 'naive-ui';
+import { PersonCircleOutline, LogOutOutline } from '@vicons/ionicons5';
+import { state, actions } from '../store.js';
 
-const renderIcon = (Icon) => () => h(NIcon, null, { default: () => h(Icon) });
+const router = useRouter();
+const show = ref(false);
+
+const options = [
+  { label: '退出登录', key: 'logout', icon: () => h(NIcon, null, { default: () => h(LogOutOutline) }) }
+];
+
+async function onSelect(key) {
+  show.value = false;
+  if (key === 'logout') {
+    await actions.logout();
+    router.push('/login');
+  }
+}
 </script>
 
 <template>
   <header class="topbar">
-    <n-button quaternary size="small" round @click="actions.toast('本地模式运行，无需登录')">
-      <template #icon><n-icon color="#a6abb6"><PersonOutline /></n-icon></template>
-      登录
-    </n-button>
+    <n-dropdown
+      trigger="click"
+      :options="options"
+      :show="show"
+      placement="bottom-end"
+      @update:show="v => show = v"
+      @select="onSelect"
+    >
+      <n-button quaternary size="small" round class="user-btn">
+        <template #icon>
+          <n-icon color="#a6abb6"><PersonCircleOutline /></n-icon>
+        </template>
+        {{ (state.user && (state.user.nickname || state.user.username)) || '未登录' }}
+      </n-button>
+    </n-dropdown>
   </header>
 </template>
 
@@ -24,4 +49,5 @@ const renderIcon = (Icon) => () => h(NIcon, null, { default: () => h(Icon) });
   pointer-events: none;
 }
 .topbar :deep(.n-button) { pointer-events: auto; }
+.user-btn { font-size: 12px; color: #a6abb6; }
 </style>

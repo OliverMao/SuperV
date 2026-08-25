@@ -124,7 +124,6 @@ function clearAll() {
     <!-- 宽面板（仅对话/创作页显示：新对话 + 历史记录） -->
     <div v-if="!isAssets" class="side-panel" :class="{ collapsed }">
       <div class="panel-title">
-        <n-icon :size="16" :color="ICON.navActive"><SparklesOutline /></n-icon>
         <span>开始创作</span>
         <span class="pt-fold" title="折叠面板" @click="collapsed = true">‹</span>
       </div>
@@ -137,7 +136,6 @@ function clearAll() {
       <!-- 历史对话列表（点击复原） -->
       <div class="history-head">
         <span class="hh-title">历史记录</span>
-        <n-tag v-if="state.conversations.length" size="tiny" round :bordered="false" type="info">{{ state.conversations.length }}</n-tag>
         <span v-if="state.conversations.length" class="hh-clear" @click="clearAll" title="清空全部">清空</span>
       </div>
       <div class="conv-list">

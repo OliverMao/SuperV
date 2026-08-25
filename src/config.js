@@ -20,7 +20,7 @@ export const RESOLUTIONS = { '2K': 1440, '1080p': 1080, '720p': 720, '480p': 480
 export const REF_LIMITS = { image: 9, video: 3, audio: 3 };
 
 // ===== 质量（对应推理步数） =====
-export const QUALITIES = { '最高质量': 50, '中等质量': 25, '低质量': 5 };
+export const QUALITIES = { '最高质量': 50, '中等质量': 25, '快速': 5 };
 
 // ===== 比例 =====
 export const ASPECTS = {

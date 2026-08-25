@@ -5,6 +5,7 @@ import { NButton, NIcon, NInput, NTag, NSpin, NEmpty } from 'naive-ui';
 import { RefreshOutline, SearchOutline, PlayOutline, CloseOutline, ReturnUpBackOutline, TrashOutline } from '@vicons/ionicons5';
 import { actions } from '../store.js';
 import { message } from '../naive.js';
+import VideoThumb from '../components/VideoThumb.vue';
 
 const router = useRouter();
 
@@ -190,7 +191,7 @@ const configRows = (a) => {
         @click="openDetail(a)"
       >
         <div class="ac-preview">
-          <video :src="a.url" muted playsinline preload="metadata"></video>
+          <VideoThumb :url="a.url" />
           <span class="ac-play"><n-icon :size="22"><PlayOutline /></n-icon></span>
           <span class="ac-tag"><n-tag size="tiny" round :bordered="false" :type="modeTagColor(a)">{{ a.modeLabel }}</n-tag></span>
           <span class="ac-time">{{ timeAgo(a.createdAt) }}</span>
@@ -345,6 +346,7 @@ const configRows = (a) => {
   width: 100%; height: 100%;
   object-fit: cover; display: block;
 }
+.ac-preview :deep(.vthumb) { width: 100%; height: 100%; object-fit: cover; }
 .ac-play {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   width: 42px; height: 42px;

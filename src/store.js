@@ -6,6 +6,30 @@ import { message } from './naive.js';
 const HISTORY_API = '/api/conversations';
 const LEGACY_CONV_KEY = 'h3-web.conversations.v1';   // 旧版 localStorage key，仅用于一次性迁移
 
+// ===== 用户系统：token/用户信息存 localStorage，启动时向后端校验恢复 =====
+const AUTH_TOKEN_KEY = 'h3-web.auth.token';
+const AUTH_USER_KEY = 'h3-web.auth.user';
+
+async function apiAuth(path, body) {
+  const resp = await fetch('/api/auth/' + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error((data && data.error) || 'HTTP ' + resp.status);
+  return data;
+}
+async function apiMe(token) {
+  const resp = await fetch('/api/auth/me', {
+    method: 'GET',
+    headers: { authorization: 'Bearer ' + token }
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error((data && data.error) || 'HTTP ' + resp.status);
+  return data;
+}
+
 async function apiList() {
   const resp = await fetch(HISTORY_API, { method: 'GET' });
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -79,7 +103,35 @@ function snapshotParams() {
   };
 }
 function snapshotRefs() {
-  return state.refs.map(r => ({ name: r.name, kind: r.kind }));
+  return state.refs.map(r => ({ name: r.name, kind: r.kind, id: r.id || '' }));
+}
+
+// 把尚未上传到后端缓存的参考文件传上去（拿 id，供生成复用 & 对话复原），失败则置空 id
+async function uploadRefFiles(refs) {
+  const pending = refs.filter(r => !r.id && r.file);
+  await Promise.all(pending.map(async (r) => {
+    try {
+      const resp = await fetch('/api/refs', {
+        method: 'POST',
+        headers: {
+          'content-type': r.file.type || 'application/octet-stream',
+          'x-file-name': encodeURIComponent(r.name || 'ref'),
+          'x-file-kind': r.kind || 'image'
+        },
+        body: r.file
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      r.id = (data && data.id) || '';
+    } catch (_) { r.id = ''; }
+  }));
+  return refs.every(r => !r.file || Boolean(r.id));
+}
+
+function revokeRefUrl(r) {   // 仅撤销本地 blob URL；后端缓存地址 /api/refs/... 不回收
+  if (r && r.url && r.url.startsWith('blob:')) {
+    try { URL.revokeObjectURL(r.url); } catch (_) {}
+  }
 }
 function cloneTurn(t) {
   return {
@@ -125,7 +177,12 @@ export const state = reactive({
   convId: null,              // 当前活动对话 id
   agentSessionId: '',        // 当前对话对应的 pi 会话 id
   agentTurns: [],            // 当前对话的智能体对话轮次 [{role, content, thinking, result?}]
-  agentTitleApplied: false   // 本对话是否已由智能体总结过标题（有则不再本地兜底覆盖）
+  agentTitleApplied: false,   // 本对话是否已由智能体总结过标题（有则不再本地兜底覆盖）
+
+  // ---- 用户系统（后端 /api/auth/*；登录后才能进入创作/资产页）----
+  user: null,                // { id, username, nickname, createdAt }；null = 未登录
+  token: '',                 // 登录令牌（Bearer）
+  authLoaded: false          // 启动时是否已完成 token 校验（避免登录页/主界面闪现）
 });
 
 // ===== 派生取值 =====
@@ -152,6 +209,50 @@ function notify(msg, type = 'info') {
 export const actions = {
   toast(msg) { message.info(msg); },
 
+  // ---- 用户系统（登录/注册/注销/恢复登录态）----
+  setAuth(token, user) {
+    state.token = token || '';
+    state.user = user || null;
+    state.authLoaded = true;
+    try {
+      if (state.token) localStorage.setItem(AUTH_TOKEN_KEY, state.token);
+      else localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(state.user));
+    } catch (_) {}
+  },
+  async login(username, password) {
+    const data = await apiAuth('login', { username, password });
+    actions.setAuth(data.token, data.user);
+    return data.user;
+  },
+  async register(username, nickname, password) {
+    const data = await apiAuth('register', { username, nickname, password });
+    actions.setAuth(data.token, data.user);
+    return data.user;
+  },
+  // 注销：通知后端 token 失效并清空本地登录态
+  async logout() {
+    const token = state.token;
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+    } catch (_) {}
+    actions.setAuth('', null);
+    message.success('已退出登录');
+  },
+  // 启动时（main.js await 调用）：读取本地 token 向后端校验；失效/过期则清除登录态
+  async initAuth() {
+    let token = '';
+    try { token = localStorage.getItem(AUTH_TOKEN_KEY) || ''; } catch (_) {}
+    if (!token) { actions.setAuth('', null); return; }
+    try {
+      const data = await apiMe(token);
+      actions.setAuth(token, data.user);   // token 仍然有效：恢复登录
+    } catch (_) {
+      try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (_) {}
+      actions.setAuth('', null);           // 失效（过期 / 服务重启）：清掉登录态
+    }
+  },
+
   // ---- 侧栏 ----
   newChat() {
     if (state.convId) actions.persistConversation();   // 先落盘当前对话收尾
@@ -161,7 +262,7 @@ export const actions = {
     state.currentMeta = '';
     state.agentActive = false;
     state.pendingConfirm = null;
-    state.refs.forEach(r => { if (r.url) URL.revokeObjectURL(r.url); });
+    state.refs.forEach(revokeRefUrl);
     state.refs = [];
     state.agentTurns = [];
     state.agentSessionId = '';
@@ -244,8 +345,13 @@ export const actions = {
   openConversation(id) {
     const c = state.conversations.find(x => x.id === id);
     if (!c) return;
-    state.refs.forEach(r => { if (r.url) URL.revokeObjectURL(r.url); });
-    state.refs = (c.refs || []).map(r => ({ file: null, name: r.name, url: null, kind: r.kind, restored: true }));   // 文件无法持久化 → 占位，需重新上传
+    state.refs.forEach(revokeRefUrl);
+    // 参考文件已缓存到后端：成功会话用 /api/refs/<id> 直接展示/预览，并可再次生成无需重传；
+    // 老数据没有 id（或缓存已过期）→ url 为空、restored 标记为占位，重新生成时提示重传
+    state.refs = (c.refs || []).map(r => ({
+      file: null, name: r.name, url: r.id ? '/api/refs/' + r.id : null,
+      kind: r.kind, id: r.id || '', restored: true
+    }));
     state.prompt = c.prompt || '';
     state.agentTurns = (c.turns || []).map(cloneTurn);
     state.agentTitleApplied = false;   // 新会话：等智能体重新总结标题
@@ -285,7 +391,7 @@ export const actions = {
     state.conversations.splice(i, 1);
     if (state.convId === id) {
       state.convId = null;
-      state.refs.forEach(r => { if (r.url) URL.revokeObjectURL(r.url); });
+      state.refs.forEach(revokeRefUrl);
       state.refs = [];
       state.agentTurns = [];
       state.agentSessionId = '';
@@ -373,10 +479,10 @@ export const actions = {
     return 'other';
   },
   addFiles(fileList) {
-    // 复原的占位参考（无文件）在重新上传真实文件时先清掉，避免与真实参考混叠
-    if (state.refs.some(r => r.restored)) {
-      state.refs.forEach(r => { if (r.url) URL.revokeObjectURL(r.url); });
-      state.refs = [];
+    // 复原的参考：有缓存 id 的可直接复用、保留下来；仅清掉真正失效的占位参考（无 id、无文件），避免与真实参考混叠
+    if (state.refs.some(r => r.restored && !r.id)) {
+      state.refs.forEach(revokeRefUrl);
+      state.refs = state.refs.filter(r => !(r.restored && !r.id));
     }
     // 自动识别模式：不再按当前模式过滤，三种参考类型都收，随后 syncMode() 自动切模式
     const LIMIT_LABEL = { image: '图像', video: '视频', audio: '音频' };
@@ -394,11 +500,11 @@ export const actions = {
   },
   removeRef(i) {
     const r = state.refs[i];
-    if (r) { URL.revokeObjectURL(r.url); state.refs.splice(i, 1); }
+    if (r) { revokeRefUrl(r); state.refs.splice(i, 1); }
     actions.syncMode();
   },
   clearRefs() {
-    state.refs.forEach(r => URL.revokeObjectURL(r.url));
+    state.refs.forEach(revokeRefUrl);
     state.refs = [];
     actions.syncMode();
   },
@@ -498,49 +604,64 @@ export const actions = {
       return;
     }
 
-    const fd = new FormData();
-    fd.append('prompt', prompt);
-    fd.append('aspect_ratio', state.aspectRatio);
-    fd.append('width', String(state.width));
-    fd.append('height', String(state.height));
-    fd.append('fps', '24');
-    fd.append('num_inference_steps', String(state.steps));
-    fd.append('flow_shift', String(state.flowShift));
-    if (state.seed >= 0) fd.append('seed', String(state.seed));
+    // 先把参考文件上传到后端缓存拿稳定 id（幂等：已有 id 的跳过；t2va 无参考则跳过）
+    await uploadRefFiles(state.refs);
+    const expired = state.refs.filter(r => !r.id);   // 复原的老占位（无 id）或上传失败
+    if (expired.length) {
+      message.warning(`有 ${expired.length} 个参考文件未可用，请重新上传后再生成（${expired.map(r => r.name).join('、')}）`);
+      return;
+    }
 
-    // extra_params JSON（后端文档格式，勿改动）
-    // task 按模式映射：t2va（FL2VA 纯文本）/ fl2va（FL2VA 首尾帧）/ ref2va（Ref2VA 全模态参考）
-    const extraParams = {
-      task: getters.modeConfig().task,
-      duration: state.duration,
-      audio_flow_shift: state.audioFlowShift
-    };
-    fd.append('extra_params', JSON.stringify(extraParams));
-
-    // 参考文件按选择顺序上传（Ref2VA = 有序多模态参考 DiT）；复原的占位参考（file=null）跳过
-    state.refs.forEach(r => { if (r.file) fd.append('input_references', r.file); });
+    // 参考缓存 id 已就绪，进入当前对话并保存构成（跨刷新可复原、无需重传）
+    actions.persistConversation();
 
     state.generating = true;
     state.resultVideoUrl = '';
     state.currentMeta = '';
     state.progressText = '';
-    actions.persistConversation();   // 进入当前对话并保存构成（跨刷新可复原）
 
-    if (state.refs.some(r => !r.file)) {   // 复原的占位参考没有文件
-      state.generating = false;
-      message.warning('该会话的参考文件已过期，请重新上传后再生成');
-      return;
-    }
+    // extra_params JSON（后端文档格式，勿改动）
+    // task 按模式映射：t2va（FL2VA 纯文本）/ fl2va（FL2VA 首尾帧）/ ref2va（Ref2VA 全模态参考）
+    const payload = {
+      prompt,
+      aspect_ratio: state.aspectRatio,
+      width: state.width,
+      height: state.height,
+      fps: 24,
+      num_inference_steps: state.steps,
+      flow_shift: state.flowShift,
+      extra_params: JSON.stringify({
+        task: getters.modeConfig().task,
+        duration: state.duration,
+        audio_flow_shift: state.audioFlowShift
+      }),
+      // Ref2VA = 有序多模态参考 DiT：按选择顺序把缓存 id 传给后端，后端取回文件重拼 multipart
+      reference_ids: state.refs.map(r => r.id).filter(Boolean)
+    };
+    if (state.seed >= 0) payload.seed = state.seed;
+    const body = JSON.stringify(payload);
 
     const startTime = Date.now();
+    // 前端本地秒表：每 1s 刷新「已等待 Xs…」，不依赖 SSE heartbeat 实时到达
+    // （heartbeat 若被反代缓冲会延迟，秒数照常跳动；到达后再同步更精确的 upstream 耗时）
+    let upstreamElapsed = -1;   // -1 = 尚未收到上游 heartbeat
+    const ticker = setInterval(() => {
+      if (!state.generating) return;   // finally 会 clearInterval，此处兜底
+      const s = Math.max(upstreamElapsed, Math.floor((Date.now() - startTime) / 1000));
+      state.progressText = `已等待 ${s}s…`;
+    }, 1000);
 
     try {
-      // 生成调用：通过 SSE 接收结果（server/ 后端桥接到上游同步接口 /v1/videos/sync，
-      // 不在前端做异步 submit + task_id 轮询）
-      const resp = await fetch('/api/video/generate', { method: 'POST', body: fd });
+      // 生成调用：JSON（参数 + 参考缓存 id）→ 后端拼接 multipart 转发上游，通过 SSE 接收结果
+      const resp = await fetch('/api/video/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body
+      });
       const contentType = resp.headers.get('content-type') || '';
       if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
+        let errText = await resp.text().catch(() => '');
+        try { const j = JSON.parse(errText); if (j && j.error) errText = j.error; } catch (_) {}
         throw new Error(`HTTP ${resp.status}: ${errText || resp.statusText}`);
       }
       if (!contentType.includes('text/event-stream') || !resp.body) {
@@ -566,7 +687,7 @@ export const actions = {
           let ev = {};
           try { ev = JSON.parse(dataLine.slice(5).trim()); } catch (_) { continue; }
           if (ev.type === 'heartbeat') {
-            state.progressText = `已等待 ${ev.elapsed}s…`;
+            upstreamElapsed = ev.elapsed;   // 仅同步更精确耗时，展示仍由本地秒表驱动
           } else if (ev.type === 'done') {
             url = ev.url || '';
           } else if (ev.type === 'error') {
@@ -582,10 +703,11 @@ export const actions = {
       actions.showResult(url, meta);
       actions.addToHistory(url, meta, anchor);
       actions.registerAsset({ url, meta, prompt });   // 资产独立登记（与对话解耦：删对话不影响资产，删资产不影响对话内播放）
-      message.success(`✅ 生成成功！耗时 ${elapsed}s`);
+      message.success(`生成成功！耗时 ${elapsed}s`);
     } catch (err) {
-      message.error(`❌ 请求失败: ${err.message}`);
+      message.error(`请求失败: ${err.message}`);
     } finally {
+      clearInterval(ticker);
       state.generating = false;
       state.progressText = '';
     }

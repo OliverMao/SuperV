@@ -3,8 +3,12 @@ import path from 'path';
 import crypto from 'crypto';
 import http from 'http';
 import https from 'https';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { CONFIG } from './config.js';
 import { log } from './logger.js';
+import { sendJson, readJsonBody } from './util.js';
+import { buildMultipart, resolveRefParts, missingRefIds } from './refs.js';
 
 // 上游协议选择
 const upstreamUrl = new URL(CONFIG.upstream);
@@ -14,28 +18,158 @@ const upstreamModule = upstreamUrl.protocol === 'https:' ? https : http;
 const VIDEO_DIR = CONFIG.videoDir;
 fs.mkdirSync(VIDEO_DIR, { recursive: true });
 
-export function saveVideo(buf) {
+const execFileAsync = promisify(execFile);
+const FFMPEG = CONFIG.ffmpeg || 'ffmpeg';
+const FFPROBE = CONFIG.ffprobe || 'ffprobe';
+
+// 把上游返回的 mp4 落盘，并把 moov 索引重排到文件头（faststart）。
+// 元数据前置 → 播放器拿到开头就能解码，真正「播放多少下载多少」、进度条可拖，
+// 无需先拉完整个文件（此前 moov 在文件尾，配合 Range 虽能续拉，但首播要先读尾部索引）。
+// 纯 remux（-c copy）不重编码，耗时极短；ffmpeg 失败时保留原始文件，不影响生成主流程。
+async function faststartRemux(raw, final) {
+  try {
+    await execFileAsync(FFMPEG, [
+      '-y', '-i', raw,
+      '-c', 'copy',
+      '-movflags', '+faststart',
+      final
+    ], { timeout: 60 * 1000, windowsHide: true });
+    try { fs.unlinkSync(raw); } catch (_) {}
+    const finSize = fs.existsSync(final) ? fs.statSync(final).size : 0;
+    log(`[video] faststart ${path.basename(final)} ${finSize}B`);
+    return true;
+  } catch (e) {
+    try { fs.renameSync(raw, final); } catch (_) {}   // 回退：原样保留
+    log(`[video] faststart 回退（保留原始文件） ${path.basename(final)}: ${e && e.message}`);
+    return false;
+  }
+}
+
+// 落盘成片（含 moov 前置重排）。返回 { name }；调用处需 await。
+export async function saveVideo(buf) {
   const name = `video_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}.mp4`;
-  fs.writeFileSync(path.join(VIDEO_DIR, name), buf);
+  const final = path.join(VIDEO_DIR, name);
+  const raw = path.join(VIDEO_DIR, name + '.tmp');
+  fs.writeFileSync(raw, buf);
+  await faststartRemux(raw, final);
   cleanupVideos();
+  prewarmPoster(name);   // 异步预热首帧预览图（不阻塞生成，失败不影响主流程）
   return { name };
 }
 
+// ===== 视频预览图（轻量首帧 JPEG）=====
+// 网格 / 缩略图只拉这张图（≤480px 宽，几十 KB），不再为每个卡片下载全量 mp4，
+// 只有真正点开播放时才加载完整视频。懒生成 + 磁盘缓存（与 mp4 同名 .jpg，随 7 天 TTL 清理）。
+const posterJobs = new Map();   // 视频名(去扩展名) → Promise<jpgPath|null>，避免并发重复抽帧
+
+function posterPathFor(videoName) {
+  return path.join(VIDEO_DIR, path.basename(videoName, '.mp4') + '.jpg');
+}
+
+async function probeDuration(mp4) {
+  try {
+    const { stdout } = await execFileAsync(FFPROBE, [
+      '-v', 'error', '-show_entries', 'format=duration',
+      '-of', 'default=noprint_wrappers=1:nokey=1', mp4
+    ], { timeout: 8000, windowsHide: true });
+    const d = parseFloat(String(stdout).trim());
+    return Number.isFinite(d) && d > 0 ? d : null;
+  } catch (_) { return null; }
+}
+
+// 抽取一帧：优先取 20% 处代表性帧（避免首帧黑屏），输出 ≤480px 宽 JPEG（-q:v 4 约 20~60KB）
+function generatePosterJob(base, mp4, jpg) {
+  return (async () => {
+    try {
+      const dur = await probeDuration(mp4);
+      const t = dur ? Math.min(2, Math.max(0.3, dur * 0.2)) : 0.5;
+      await execFileAsync(FFMPEG, [
+        '-y', '-ss', t.toFixed(2), '-i', mp4,
+        '-frames:v', '1', '-an',
+        '-vf', "scale='min(480,iw)':-2",
+        '-q:v', '4', jpg
+      ], { timeout: 30000, windowsHide: true });
+      return fs.existsSync(jpg) ? jpg : null;
+    } catch (_) {
+      return null;
+    } finally {
+      setTimeout(() => posterJobs.delete(base), 500);   // 稍后清除，避免瞬间并发重复抽帧
+    }
+  })();
+}
+
+// 确保预览图存在（已存在直接返回；存在即同步确认，否则懒生成并去重）。幂等，可在任意处调用。
+export function ensureVideoPoster(videoName) {
+  const name = path.basename(videoName);
+  const jpg = posterPathFor(name);
+  const mp4 = path.join(VIDEO_DIR, name);
+  try {
+    if (fs.existsSync(jpg)) return Promise.resolve(jpg);
+    if (!fs.existsSync(mp4)) return Promise.resolve(null);
+  } catch (_) { return Promise.resolve(null); }
+  const base = path.basename(name, '.mp4');
+  if (posterJobs.has(base)) return posterJobs.get(base);
+  const job = generatePosterJob(base, mp4, jpg);
+  posterJobs.set(base, job);
+  return job;
+}
+
+function prewarmPoster(name) {
+  ensureVideoPoster(name).catch(() => {});
+}
+
+// 清理过期成片的同时，把同名预览图一并清掉
 function cleanupVideos() {
   const cutoff = Date.now() - CONFIG.videoTtlMs;
   try {
     for (const f of fs.readdirSync(VIDEO_DIR)) {
+      if (!/\.(mp4|jpg|tmp)$/.test(f)) continue;
       const p = path.join(VIDEO_DIR, f);
       try { if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p); } catch (_) {}
     }
   } catch (_) {}
 }
 
-// ===== POST /api/video/generate：Vue ↔ SSE ↔ 上游同步接口 =====
-// 视频生成「不使用异步接口」：上游调用同步接口 POST /v1/videos/sync（一次阻塞返回成片，
-// 不做 async submit + task_id 异步流程）。等待期间持续向 Vue 推送 SSE heartbeat 进度，
-// 上游返回成片（mp4）后落盘并以 SSE done 事件把结果 URL 推给 Vue。
-export function videoGenerate(req, res) {
+// ===== POST /api/video/generate：Vue(JSON) ↔ SSE ↔ 上游同步接口 =====
+// 与旧版不同：不再让前端直接传 multipart。前端先把参考文件上传到后端缓存（/api/refs，拿到 id），
+// 请求只带 JSON（参数 + reference_ids）；这里从缓存取回参考文件重新拼 multipart 转给上游同步接口
+// POST /v1/videos/sync。因此历史会话复原时无需重新上传参考，秒级可直接再生成。
+// 等待期间持续向 Vue 推送 SSE heartbeat 进度，上游返回成片（mp4）后落盘并以 SSE done 推送结果 URL。
+export async function videoGenerate(req, res) {
+  let body;
+  try { body = await readJsonBody(req, 2 * 1024 * 1024); }
+  catch (e) { return sendJson(res, 400, { error: '无效的 JSON 请求体: ' + (e && e.message || e) }); }
+
+  const prompt = String(body.prompt || '').trim();
+  if (!prompt) return sendJson(res, 400, { error: 'prompt 不能为空' });
+  const referenceIds = Array.isArray(body.reference_ids) ? body.reference_ids.filter(x => x) : [];
+
+  // 参考文件：全部需在后端缓存里命中，否则告诉用户重新上传（不重复旧版 "复原占位参考没有文件" 的前端拦截）
+  const missing = missingRefIds(referenceIds);
+  if (missing.length) {
+    return sendJson(res, 400, {
+      error: `参考文件缓存已失效（${missing.length} 个），请重新上传后再生成`,
+      missing_ref_ids: missing
+    });
+  }
+
+  // 组装透传到上游同步接口的 multipart（字段 + 缓存参考文件）
+  const fields = {
+    prompt,
+    aspect_ratio: String(body.aspect_ratio ?? '16:9'),
+    width: String(body.width ?? 1280),
+    height: String(body.height ?? 720),
+    fps: String(body.fps ?? 24),
+    num_inference_steps: String(body.num_inference_steps ?? 5),
+    flow_shift: String(body.flow_shift ?? 12),
+    extra_params: typeof body.extra_params === 'string' ? body.extra_params : JSON.stringify(body.extra_params || {})
+  };
+  const seed = Number(body.seed);
+  if (!isNaN(seed) && seed >= 0) fields.seed = String(seed);
+  // input_references 按 reference_ids 的顺序取（Ref2VA = 有序多模态参考 DiT）
+  const refFiles = resolveRefParts(referenceIds);
+  const { body: mBody, boundary } = buildMultipart(fields, refFiles);
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache',
@@ -56,45 +190,50 @@ export function videoGenerate(req, res) {
     try { res.end(); } catch (_) {}
   };
 
-  // 请求体原样透传到上游同步接口（客户端已按同步参数构造好 multipart）
+  // 请求体由后端拼好（字段 + 缓存参考文件），不再依赖客户端透传
   const target = new URL(CONFIG.upstream + '/v1/videos/sync');
-  const headers = { ...req.headers, host: target.host };
-  delete headers.connection;
-  delete headers['accept-encoding'];
-  delete headers['transfer-encoding'];
+  const headers = {
+    'content-type': `multipart/form-data; boundary=${boundary}`,
+    'content-length': mBody.length,
+    host: target.host
+  };
 
   const preq = upstreamModule.request(target, { method: 'POST', headers }, (pres) => {
     const chunks = [];
     pres.on('data', c => chunks.push(c));
-    pres.on('end', () => {
-      const body = Buffer.concat(chunks);
+    pres.on('end', async () => {
+      const resBody = Buffer.concat(chunks);
       const ct = (pres.headers['content-type'] || '').toLowerCase();
       if (finished) return;
       if (pres.statusCode >= 400) {
         let msg = `上游 HTTP ${pres.statusCode}`;
-        try { msg = JSON.parse(body.toString()).error?.message || msg; } catch (_) {}
+        try { msg = JSON.parse(resBody.toString()).error?.message || msg; } catch (_) {}
         send({ type: 'error', message: msg });
         finish();
         log(`[video] upstream error ${pres.statusCode} ${msg}`);
         return;
       }
       if (ct.includes('video/mp4') || ct.includes('application/octet-stream')) {
-        const file = saveVideo(body);
-        send({ type: 'done', url: '/api/video/result/' + file.name, id: file.name.replace('.mp4', '') });
+        let file;
+        try { file = await saveVideo(resBody); }
+        catch (e) { send({ type: 'error', message: '视频落盘失败: ' + (e && e.message || e) }); finish(); return; }
+        send({ type: 'done', url: '/api/video/result/' + file.name, id: file.name.replace('.mp4', ''), reference_ids: referenceIds });
         finish();
-        log(`[video] done ${file.name} ${body.length}B ${Date.now() - t0}ms`);
+        log(`[video] done ${file.name} ${resBody.length}B ${Date.now() - t0}ms`);
       } else {
         let json = {};
-        try { json = JSON.parse(body.toString() || '{}'); } catch (_) {}
+        try { json = JSON.parse(resBody.toString() || '{}'); } catch (_) {}
         if (json.video_url) {
-          send({ type: 'done', url: json.video_url, id: null });
+          send({ type: 'done', url: json.video_url, id: null, reference_ids: referenceIds });
           finish();
         } else if (json.video_base64) {
-          const file = saveVideo(Buffer.from(json.video_base64, 'base64'));
-          send({ type: 'done', url: '/api/video/result/' + file.name, id: file.name.replace('.mp4', '') });
+          let file;
+          try { file = await saveVideo(Buffer.from(json.video_base64, 'base64')); }
+          catch (e) { send({ type: 'error', message: '视频落盘失败: ' + (e && e.message || e) }); finish(); return; }
+          send({ type: 'done', url: '/api/video/result/' + file.name, id: file.name.replace('.mp4', ''), reference_ids: referenceIds });
           finish();
         } else {
-          send({ type: 'error', message: `未知响应格式: ${body.toString().slice(0, 300)}` });
+          send({ type: 'error', message: `未知响应格式: ${resBody.toString().slice(0, 300)}` });
           finish();
         }
       }
@@ -111,10 +250,47 @@ export function videoGenerate(req, res) {
     finish();
   });
   req.on('error', () => { try { preq.destroy(); } catch (_) {} });
-  req.pipe(preq);
+  preq.end(mBody);
 }
 
-// ===== GET /api/video/result/<file>：交付落盘的成片 =====
+// ===== GET /api/video/poster/<file>.jpg：交付成片首帧预览图（懒生成 + 长缓存）=====
+export function serveVideoPoster(req, res, urlPath) {
+  const raw = path.basename(urlPath);
+  if (!/^video_[A-Za-z0-9_.]+\.(mp4|jpg)$/.test(raw)) {   // 防目录穿越 / 越权读取
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+  const mp4 = path.basename(raw, path.extname(raw)) + '.mp4';
+  ensureVideoPoster(mp4).then((jpg) => {
+    if (!jpg) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('404 Not Found');
+      return;
+    }
+    fs.stat(jpg, (err, stat) => {
+      if (err || !stat.isFile()) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('404 Not Found');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'image/jpeg',
+        'Content-Length': stat.size,
+        'Cache-Control': 'public, max-age=604800, immutable'   // 与 7 天 TTL 对齐
+      });
+      fs.createReadStream(jpg).pipe(res);
+    });
+  }).catch(() => {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('404 Not Found');
+  });
+}
+
+// ===== GET /api/video/result/<file>：交付落盘的成片（流式，支持 Range 断点续传）=====
+// 播放器会自动带上 Range 头（bytes=0- / bytes=start-end / bytes=-N）边播边拉、可拖动进度条。
+// 按 206 Partial Content 只返回请求的字节区间 → 播放多少下载多少；
+// 此前未处理 Range，播放器只能整段 200 拉完（全部下载）。
 export function serveVideoResult(req, res, urlPath) {
   const name = path.basename(urlPath);
   if (!/^video_[A-Za-z0-9_.]+\.mp4$/.test(name)) {   // 防目录穿越 / 越权读取
@@ -129,12 +305,55 @@ export function serveVideoResult(req, res, urlPath) {
       res.end('404 Not Found');
       return;
     }
-    res.writeHead(200, {
+    const total = stat.size;
+    const range = req.headers.range;
+
+    // 无 Range：完整交付（仍声明 Accept-Ranges，后续可作断点请求）
+    if (!range) {
+      res.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Content-Length': total,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-cache'
+      });
+      return fs.createReadStream(filePath).pipe(res);
+    }
+
+    // 解析单区间 Range。多区间（逗号分隔）/ 非法写法一律退回完整 200（视频播放器几乎只发单区间）。
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+    if (!m || (m[1] === '' && m[2] === '')) {
+      res.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Content-Length': total,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-cache'
+      });
+      return fs.createReadStream(filePath).pipe(res);
+    }
+
+    let start, end;
+    if (m[1] === '') {              // 后缀区间 bytes=-N → 最后 N 字节（moov 在尾部时播放器靠它快速找到索引）
+      start = Math.max(0, total - Number(m[2]));
+      end = total - 1;
+    } else {
+      start = Number(m[1]);
+      end = (m[2] === '') ? total - 1 : Math.min(Number(m[2]), total - 1);
+    }
+    if (start > end || start >= total) {   // 不可满足 → 416
+      res.writeHead(416, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Range': `bytes */${total}`
+      });
+      return res.end();
+    }
+
+    res.writeHead(206, {
       'Content-Type': 'video/mp4',
-      'Content-Length': stat.size,
+      'Content-Length': end - start + 1,
+      'Content-Range': `bytes ${start}-${end}/${total}`,
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'no-cache'
     });
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(filePath, { start, end }).pipe(res);
   });
 }
