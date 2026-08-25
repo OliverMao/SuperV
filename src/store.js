@@ -31,24 +31,37 @@ async function apiMe(token) {
 }
 
 async function apiList() {
-  const resp = await fetch(HISTORY_API, { method: 'GET' });
+  const resp = await fetch(HISTORY_API, {
+    method: 'GET',
+    headers: { authorization: 'Bearer ' + state.token }
+  });
+  if (resp.status === 401) throw new Error('AUTH_REQUIRED');   // 未登录/过期：调用方清空登录态
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
   return resp.json();
 }
 async function apiUpsert(conv) {
   const resp = await fetch(HISTORY_API + '/' + encodeURIComponent(conv.id), {
     method: 'PUT',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + state.token },
     body: JSON.stringify(conv)
   });
+  if (resp.status === 401) throw new Error('AUTH_REQUIRED');
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
 }
 async function apiDelete(id) {
-  const resp = await fetch(HISTORY_API + '/' + encodeURIComponent(id), { method: 'DELETE' });
+  const resp = await fetch(HISTORY_API + '/' + encodeURIComponent(id), {
+    method: 'DELETE',
+    headers: { authorization: 'Bearer ' + state.token }
+  });
+  if (resp.status === 401) throw new Error('AUTH_REQUIRED');
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
 }
 async function apiClear() {
-  const resp = await fetch(HISTORY_API, { method: 'DELETE' });
+  const resp = await fetch(HISTORY_API, {
+    method: 'DELETE',
+    headers: { authorization: 'Bearer ' + state.token }
+  });
+  if (resp.status === 401) throw new Error('AUTH_REQUIRED');
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
 }
 
@@ -230,13 +243,27 @@ export const actions = {
     actions.setAuth(data.token, data.user);
     return data.user;
   },
-  // 注销：通知后端 token 失效并清空本地登录态
+  // 注销：通知后端 token 失效并清空本地登录态与当前对话数据
   async logout() {
     const token = state.token;
     try {
       await fetch('/api/auth/logout', { method: 'POST', headers: { authorization: 'Bearer ' + token } });
     } catch (_) {}
     actions.setAuth('', null);
+    // 清空上个用户的对话与创作现场，避免切账号串数据
+    state.conversations = [];
+    state.convId = null;
+    state.agentTurns = [];
+    state.agentSessionId = '';
+    state.agentTitleApplied = false;
+    state.history = [];
+    state.prompt = '';
+    state.pendingConfirm = null;
+    state.resultVideoUrl = '';
+    state.currentMeta = '';
+    state.view = 'create';
+    state.refs.forEach(revokeRefUrl);
+    state.refs = [];
     message.success('已退出登录');
   },
   // 启动时（main.js await 调用）：读取本地 token 向后端校验；失效/过期则清除登录态
@@ -330,17 +357,25 @@ export const actions = {
     c.updatedAt = Date.now();
     queueServerSync(c.id);
   },
-  // 启动时从后端拉取全部历史对话（含旧版 localStorage 一次性迁移）
+  // 启动时从后端拉取当前登录用户的历史对话（含旧版 localStorage 一次性迁移）
   async initHistory() {
     try {
       const list = await apiList();
-      if (Array.isArray(list) && list.length) {
+      if (Array.isArray(list)) {
         state.conversations = list;
         try { localStorage.removeItem(LEGACY_CONV_KEY); } catch (_) {}
-        return;
+        return list.length;
       }
-    } catch (_) { /* 后端暂不可用：保持空列表，后续保存仍会尝试同步 */ }
+    } catch (e) {
+      if (e && e.message === 'AUTH_REQUIRED') {
+        // 登录已失效：清空本地登录态，由下一页守卫引导回登录页
+        try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (_) {}
+        actions.setAuth('', null);
+      }
+      return 0;   // 后端暂不可用：保持空列表，后续保存仍会尝试同步
+    }
     await migrateLegacy();
+    return state.conversations.length;
   },
   openConversation(id) {
     const c = state.conversations.find(x => x.id === id);

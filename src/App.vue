@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted } from 'vue';
+import { onUnmounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { NConfigProvider, NMessageProvider, NGlobalStyle, darkTheme, zhCN, dateZhCN } from 'naive-ui';
 import Sidebar from './components/Sidebar.vue';
@@ -10,9 +10,18 @@ import { themeOverrides } from './naive.js';
 const route = useRoute();
 const isLogin = () => route.path === '/login';   // 登录页全屏展示，不套主布局
 
-onMounted(() => {
-  if (state.user) actions.initHistory();   // 登录后启动时从后端拉取历史对话（自动迁移旧版 localStorage 数据）
-});
+// 登录态变化时同步该用户的对话数据：
+//   · 登录/注册/恢复登录态（user 从 null → 有值）→ 拉取该用户历史对话
+//   · 登出（user → null）→ 清空对话与创作现场，避免串用上个用户的记忆
+watch(
+  () => state.user,
+  async (u) => {
+    if (state.authLoaded && u) {
+      await actions.initHistory();   // 拉取当前用户历史对话（登录后自动切本人数据）
+    }
+  },
+  { immediate: true }
+);
 
 onUnmounted(() => {
   state.refs.forEach(r => URL.revokeObjectURL(r.url));
