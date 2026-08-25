@@ -91,6 +91,31 @@ function clearAll() {
   <div class="sidebar">
     <!-- 细图标列 -->
     <div class="icon-rail">
+      <!-- Logo 区：星形品牌图标（内联 SVG，三色渐变由主题令牌驱动，随换肤自动配对） -->
+      <div class="rail-logo" title="棱镜 AI" @click="router.push('/')">
+        <svg viewBox="0 0 100 100" class="rail-logo-svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg-sparkle" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" class="lgc-0" />
+              <stop offset="50%" class="lgc-1" />
+              <stop offset="100%" class="lgc-2" />
+            </linearGradient>
+            <!-- 主题发光：stdDeviation=12 对应 CSS 24px 模糊；x/y/width/height 防裁剪 -->
+            <filter id="lg-glow" x="-50%" y="-50%" width="200%" height="200%">
+              <feDropShadow dx="0" dy="0" stdDeviation="12" class="lgc-glow" />
+            </filter>
+          </defs>
+          <!-- 星形：主题三色渐变（高光=accentFrom 提亮，主色=accentFrom，亮端=accentTo），外发光同主题色 -->
+          <polygon
+            points="50,0 63,37 100,50 63,63 50,100 37,63 0,50 37,37"
+            fill="url(#lg-sparkle)"
+            filter="url(#lg-glow)"
+            class="rail-logo-star"
+          />
+        </svg>
+      </div>
+      <div class="rail-logo-gap"></div>
+
       <n-tooltip v-for="(it, i) in railTop" :key="i" placement="right" trigger="hover">
         <template #trigger>
           <n-button
@@ -194,6 +219,30 @@ function clearAll() {
   border-right: 1px solid var(--border-divider);
   gap: 2px;
 }
+/* Logo 区：品牌星形图标（内联 SVG，三色渐变由主题令牌驱动） */
+.rail-logo {
+  width: 38px; height: 38px;
+  display: flex; align-items: center; justify-content: center;
+  margin-bottom: 4px;
+  cursor: pointer;
+}
+.rail-logo-svg {
+  width: 30px; height: 30px;
+  display: block;
+  filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--black) 40%, transparent));
+  transition: transform .18s ease, filter .18s ease;
+}
+/* 星形三色渐变：高光=accentFrom 白色提亮，主色=accentFrom，亮端=accentTo */
+.lgc-0 { stop-color: color-mix(in srgb, var(--accent-from) 42%, var(--white)); }
+.lgc-1 { stop-color: var(--accent-from); }
+.lgc-2 { stop-color: var(--accent-to); }
+/* 星形外发光：颜色随主题（SVG feDropShadow 的 flood-color，用 CSS 覆盖） */
+.lgc-glow { flood-color: var(--accent-from); }
+.rail-logo:hover .rail-logo-svg {
+  transform: scale(1.08) rotate(8deg);
+  filter: drop-shadow(0 3px 10px color-mix(in srgb, var(--accent) 55%, transparent));
+}
+.rail-logo-gap { height: 10px; flex: none; }
 .rail-btn { --n-color-hover: var(--surface-hover) !important; }
 .rail-btn.active { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .rail-btn.small { width: 34px; height: 34px; }

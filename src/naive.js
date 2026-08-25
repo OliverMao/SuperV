@@ -29,7 +29,9 @@ export const themeOverrides = {
     borderRadiusLarge: '999px'
   },
   Input: {
-    borderRadius: '8px'
+    borderRadius: '8px',
+    heightLarge: '46px',
+    fontSizeLarge: '14px'
   },
   Dropdown: {
     borderRadius: '10px',

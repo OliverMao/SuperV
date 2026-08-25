@@ -378,11 +378,11 @@ defineExpose({ running, sendTurn });
   box-shadow: none; overflow: hidden;
 }
 .agent-head {
-  display: flex; align-items: baseline; gap: 8px;
+  display: flex; align-items: center; gap: 8px;
   padding: 4px 24px 10px; border-bottom: 1px solid var(--border); flex: 0 0 auto;
 }
-.agent-head b { font-size: 13px; color: var(--text1); font-weight: 700; }
-.agent-sub { font-size: 11px; color: var(--text5); }
+.agent-head b { font-size: 13px; color: var(--text1); font-weight: 700; line-height: 1; }
+.agent-sub { font-size: 11px; color: var(--text5); align-self: center; line-height: 1; }
 .agent-close { margin-left: auto; align-self: center; }
 
 .agent-body {

@@ -3,9 +3,11 @@ import path from 'path';
 import { CONFIG } from './config.js';
 import { log } from './logger.js';
 import { sendJson, readJsonBody } from './util.js';
+import { authUser } from './users.js';
 
 // ===== 资产库：GET/POST /api/assets、DELETE /api/assets/:id =====
-// 资产与对话彻底解耦：
+// 资产按用户绑定（ownerId）：只查询/新增/删除本人资产，未登录一律 401。
+// 与对话彻底解耦：
 //   · 资产独立持久化在 server/data/assets.json（不走 conversations.json）
 //   · 删除对话（DELETE /api/conversations/:id）不会触碰资产
 //   · 删除资产只移除资产记录，不删除 /api/video/result/*.mp4 磁盘文件，
@@ -79,6 +81,7 @@ function sanitizeAsset(raw) {
   const mode = MODE_WHITELIST.includes(raw.mode) ? raw.mode : 't2va';
   return {
     id: str(raw.id, 'asset_' + (filename || now.toString(36)), 80),
+    ownerId: str(raw.ownerId, '', 80),        // 归属用户；'' = 无主（历史遗留/种子数据，不向任何登录用户展示）
     type: (raw.type === 'image' || raw.type === 'audio') ? raw.type : 'video',
     url,
     name: str(raw.name, filename || url, 120),
@@ -201,40 +204,49 @@ function persist() {
   } catch (e) { log(`[assets] persist error: ${e.message}`); }
 }
 
-// ---- REST handlers ----
+// ---- REST handlers（全部需要登录，且仅操作本人资产）----
 export function listAssets(req, res) {
-  const list = ready().slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  log(`[assets] list -> ${list.length} 条`);
+  const user = authUser(req);
+  if (!user) return sendJson(res, 401, { error: '未登录或登录已过期' });
+  const list = ready()
+    .filter(a => a.ownerId === user.id)
+    .slice()
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  log(`[assets] ${user.username} list -> ${list.length} 条`);
   sendJson(res, 200, { total: list.length, items: list });
 }
 
 // 生成成功后前端登记一条资产（同一视频 URL 幂等：已存在则刷新元数据）
 export async function createAsset(req, res) {
+  const user = authUser(req);
+  if (!user) return sendJson(res, 401, { error: '未登录或登录已过期' });
   let body = {};
   try { body = await readJsonBody(req); }
   catch (e) { return sendJson(res, 400, { error: e.message }); }
-  const asset = sanitizeAsset(body);
+  const asset = sanitizeAsset({ ...body, ownerId: user.id });
   if (!asset) return sendJson(res, 400, { error: '缺少有效 url' });
 
   const list = ready();
   const key = normUrl(asset.url);
-  const i = list.findIndex(a => normUrl(a.url) === key);
+  const i = list.findIndex(a => a.ownerId === user.id && normUrl(a.url) === key);
   if (i >= 0) list[i] = asset;
   else list.push(asset);
   persist();
-  log(`[assets] save ${asset.id} (${list.length} 总)`);
+  log(`[assets] ${user.username} save ${asset.id} (${list.length} 总)`);
   return sendJson(res, 200, { ok: true, id: asset.id, conversationId: asset.conversationId });
 }
 
-// 删除资产：仅移除资产记录（保留 mp4 文件，对话内播放不受影响）
+// 删除资产（仅本人）：仅移除资产记录（保留 mp4 文件，对话内播放不受影响）
 export function deleteAsset(req, res, id) {
+  const user = authUser(req);
+  if (!user) return sendJson(res, 401, { error: '未登录或登录已过期' });
   const list = ready();
-  const i = list.findIndex(a => a.id === id);
+  const i = list.findIndex(a => a.id === id && a.ownerId === user.id);
   if (i < 0) return sendJson(res, 404, { error: '未找到' });
   list.splice(i, 1);
   try {
     persist();
-    log(`[assets] delete ${id} (${list.length} 总)`);
+    log(`[assets] ${user.username} delete ${id} (${list.length} 总)`);
     return sendJson(res, 200, { ok: true });
   } catch (e) { return sendJson(res, 500, { error: '删除失败: ' + e.message }); }
 }

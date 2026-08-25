@@ -544,14 +544,14 @@ export const actions = {
     actions.persistConversation();   // 同步到当前对话记录并落盘
   },
   selectHistory(item) { actions.showResult(item.url, item.meta); },
-  // 资产登记：独立于对话的资产库（GET/POST/DELETE /api/assets）。
+  // 资产登记：基于用户绑定的资产库（GET/POST/DELETE /api/assets）。
   // 生成成功后调用；同 URL 幂等（服务端刷新既有记录）。删除资产只删记录、保留 mp4，不影响对话内播放。
   async registerAsset(opts = {}) {
     const c = currentConv();
     try {
       await fetch('/api/assets', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + state.token },
         body: JSON.stringify({
           url: opts.url || state.resultVideoUrl || '',
           type: 'video',

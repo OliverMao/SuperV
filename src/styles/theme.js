@@ -84,7 +84,10 @@ function deriveAccent(t) {
     accentFrom:    t.accent,                 // 渐变起点（发送按钮）
     accentTo:      t.accentTo,               // 渐变终点
     accentToHover: lighten(t.accentTo, 0.18),
-    accentToPressed: darken(t.accentTo, 0.15)
+    accentToPressed: darken(t.accentTo, 0.15),
+    // 聊天气泡（用户侧）：背景 / 边框随主题色派生 —— 主题色入深底得到暗调气泡
+    chatUserBg:     mix(t.accent, '#0c0e13', 0.5),   // 用户气泡底（含主题色相）
+    chatUserBorder: mix(t.accent, '#0c0e13', 0.7)    // 用户气泡边（同色系更亮）
   };
 }
 
@@ -131,9 +134,7 @@ const base = {
   dangerBg:    'rgba(220,60,60,.18)',   // 删除悬停底
   dangerStrong:'rgba(220,60,60,.9)',    // 删除按钮实底
 
-  // ---------- 聊天气泡 ----------
-  chatUserBg:     '#274a78',
-  chatUserBorder: '#3461a0',
+  // ---------- 聊天气泡（随主题：chatUserBg/chatUserBorder 由 deriveAccent 派生覆盖，勿改此处） ----------
 
   // ---------- 纯色 ----------
   black: '#000000',   // 视频 / 播放器底色

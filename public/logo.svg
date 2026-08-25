@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="64" height="64">
+  <defs>
+    <!-- 定义线性渐变，对应 CSS 中的 linear-gradient(135deg, ...) -->
+    <linearGradient id="sparkleGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#dbeafe" />
+      <stop offset="50%" stop-color="#3b82f6" />
+      <stop offset="100%" stop-color="#00f2fe" />
+    </linearGradient>
+    
+    <!-- 定义发光阴影，对应 CSS 中的 filter: drop-shadow(...) -->
+    <!-- 注意：stdDeviation 设为 12 对应 CSS 中的 24px 模糊半径 -->
+    <!-- x="-50%" y="-50%" ... 是为了防止阴影被父级容器裁剪 -->
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="0" stdDeviation="12" flood-color="#3b82f6" flood-opacity="0.6" />
+    </filter>
+  </defs>
+
+  <!-- 星形多边形，对应 CSS 中的 clip-path -->
+  <!-- 100x100 下的坐标：50% 0% => 50,0；63% 37% => 63,37，以此类推 -->
+  <polygon 
+    points="50,0 63,37 100,50 63,63 50,100 37,63 0,50 37,37" 
+    fill="url(#sparkleGradient)" 
+    filter="url(#glow)" 
+  />
+</svg>

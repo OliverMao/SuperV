@@ -225,11 +225,10 @@ function goBack() {
   gap: 14px;
 }
 
-/* 输入框：深灰填充、圆角（参考图输入框样式，主题默认 inputColor 已接近） */
+/* 输入框：深灰填充、圆角（参考图输入框样式，主题默认 inputColor 已接近）
+   高度/字号由 naive.js Input 主题覆盖的 heightLarge/fontSizeLarge 驱动（内层 --n-height 同步，文本垂直居中），这里只保留圆角 */
 .auth-form :deep(.n-input) {
   border-radius: 10px;
-  height: 46px;
-  font-size: 14px;
 }
 .auth-form :deep(.n-input .n-input__prefix) {
   margin-right: 6px;
