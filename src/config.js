@@ -41,18 +41,11 @@ export function computeSize(resKey, aspectKey) {
 }
 
 // ===== 模板卡片（模仿即梦首页推荐） =====
-// 封面用多层渐变模拟真实摄影场景，不使用 emoji
-const TPL_COVERS = {
-  t2va: `radial-gradient(120% 90% at 70% 18%, rgba(255,214,150,.28), transparent 55%),
-          repeating-linear-gradient(90deg, rgba(62,34,14,.92) 0 26px, rgba(96,58,26,.85) 26px 32px, rgba(38,21,10,.96) 32px 58px),
-          linear-gradient(180deg, #4a2c12, #241208)`,
-  first_last: `radial-gradient(55% 42% at 50% 30%, rgba(255,255,255,.55), transparent 62%),
-          radial-gradient(110% 100% at 50% 105%, rgba(16,36,80,.9), transparent 72%),
-          linear-gradient(168deg, #232c46, #101528)`,
-  image: `radial-gradient(48% 38% at 50% 24%, rgba(255,196,212,.5), transparent 62%),
-          radial-gradient(110% 100% at 50% 105%, rgba(84,12,42,.88), transparent 72%),
-          linear-gradient(164deg, #4c1732, #1e0812)`
-};
+// 封面渐变由当前山峰主题自动派生（见 src/styles/theme.js 的 coverStyles），
+// 换主题时生成卡片的封面色调同步变化，不含任何硬编码色值。
+import { coverStyles } from './styles/theme.js';
+
+const TPL_COVERS = coverStyles;
 
 export const TEMPLATES = [
   {

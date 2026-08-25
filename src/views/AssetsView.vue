@@ -155,7 +155,7 @@ const configRows = (a) => {
           placeholder="搜索标题 / 提示词 / 模式…"
           class="ah-search"
         >
-          <template #prefix><n-icon :size="14" color="#6a707c"><SearchOutline /></n-icon></template>
+          <template #prefix><n-icon :size="14" color="var(--text5)"><SearchOutline /></n-icon></template>
         </n-input>
         <n-button size="small" quaternary round class="ah-refresh" @click="load()" :loading="loading" title="刷新">
           <template #icon><n-icon :size="15"><RefreshOutline /></n-icon></template>
@@ -289,7 +289,7 @@ const configRows = (a) => {
   padding: 4px 28px 28px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #3a4050 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
   max-width: 1200px;
   width: 100%;
   margin: 0 auto;
@@ -301,8 +301,8 @@ const configRows = (a) => {
   padding: 6px 0 16px;
 }
 .ah-left { display: flex; align-items: baseline; gap: 10px; }
-.ah-title { font-size: 22px; font-weight: 700; color: #f2f3f5; margin: 0; }
-.ah-count { font-size: 12px; color: #6a707c; }
+.ah-title { font-size: 22px; font-weight: 700; color: var(--text1); margin: 0; }
+.ah-count { font-size: 12px; color: var(--text5); }
 .ah-right { display: flex; align-items: center; gap: 4px; }
 .ah-search { width: 220px; }
 
@@ -312,8 +312,8 @@ const configRows = (a) => {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 14px; padding: 60px 0; min-height: 300px;
 }
-.st-text { font-size: 13px; color: #8a909c; }
-.st-err { font-size: 13px; color: #f87171; }
+.st-text { font-size: 13px; color: var(--text4); }
+.st-err { font-size: 13px; color: var(--danger); }
 .st-btn { margin-top: 4px; }
 
 /* 网格 */
@@ -324,8 +324,8 @@ const configRows = (a) => {
   padding-bottom: 8px;
 }
 .asset-card {
-  background: #10131a;
-  border: 1px solid #21242d;
+  background: var(--surface3);
+  border: 1px solid var(--border-soft);
   border-radius: 14px;
   overflow: hidden;
   cursor: pointer;
@@ -333,14 +333,14 @@ const configRows = (a) => {
 }
 .asset-card:hover {
   transform: translateY(-2px);
-  border-color: #38bdf8;
-  box-shadow: 0 10px 26px rgba(0,0,0,.45);
+  border-color: var(--accent);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--black) 45%, transparent);
 }
 
 .ac-preview {
   position: relative;
   aspect-ratio: 16 / 9;
-  background: #000;
+  background: var(--black);
 }
 .ac-preview video {
   width: 100%; height: 100%;
@@ -352,16 +352,16 @@ const configRows = (a) => {
   width: 42px; height: 42px;
   display: flex; align-items: center; justify-content: center;
   border-radius: 50%;
-  background: rgba(0,0,0,.55); color: #fff;
-  border: 1px solid rgba(255,255,255,.25);
+  background: color-mix(in srgb, var(--black) 55%, transparent); color: var(--white);
+  border: 1px solid color-mix(in srgb, var(--white) 25%, transparent);
   opacity: 0; transition: opacity .15s;
 }
 .asset-card:hover .ac-play { opacity: 1; }
 .ac-tag { position: absolute; left: 8px; top: 8px; }
 .ac-time {
   position: absolute; right: 8px; bottom: 8px;
-  font-size: 10px; color: #dfe2e8;
-  background: rgba(0,0,0,.5);
+  font-size: 10px; color: var(--text2);
+  background: color-mix(in srgb, var(--black) 50%, transparent);
   padding: 2px 7px; border-radius: 99px;
 }
 .ac-del {
@@ -369,19 +369,19 @@ const configRows = (a) => {
   width: 24px; height: 24px;
   display: flex; align-items: center; justify-content: center;
   border: none; border-radius: 7px;
-  background: rgba(0,0,0,.55); color: #f2f3f5;
+  background: color-mix(in srgb, var(--black) 55%, transparent); color: var(--text1);
   cursor: pointer; opacity: 0; transition: opacity .15s, background .15s;
 }
 .asset-card:hover .ac-del { opacity: 1; }
-.ac-del:hover { background: rgba(220,60,60,.85); }
+.ac-del:hover { background: var(--danger-strong); }
 
 .ac-body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 7px; }
 .ac-title {
-  font-size: 13px; font-weight: 600; color: #f2f3f5;
+  font-size: 13px; font-weight: 600; color: var(--text1);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ac-prompt {
-  font-size: 11px; line-height: 1.55; color: #8a909c;
+  font-size: 11px; line-height: 1.55; color: var(--text4);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -390,14 +390,14 @@ const configRows = (a) => {
 }
 .ac-chips {
   display: flex; flex-wrap: wrap; gap: 5px;
-  padding-top: 2px; border-top: 1px solid #1c2029;
+  padding-top: 2px; border-top: 1px solid var(--border-inner);
 }
 .ac-chips :deep(.n-tag) { --n-font-size: 10px; }
 
 /* 详情弹窗 */
 .detail-modal {
   position: fixed; inset: 0; z-index: 1000;
-  background: rgba(0,0,0,.8);
+  background: color-mix(in srgb, var(--black) 80%, transparent);
   display: flex; align-items: center; justify-content: center;
   padding: 24px;
 }
@@ -405,8 +405,8 @@ const configRows = (a) => {
   position: relative;
   width: min(1080px, 96vw);
   max-height: 90vh;
-  background: #10131a;
-  border: 1px solid #262931;
+  background: var(--surface3);
+  border: 1px solid var(--border);
   border-radius: 16px;
   overflow: hidden;
 }
@@ -414,10 +414,10 @@ const configRows = (a) => {
   position: absolute; top: 12px; right: 12px; z-index: 5;
   width: 30px; height: 30px;
   border: none; border-radius: 8px;
-  background: rgba(255,255,255,.12); color: #fff;
+  background: color-mix(in srgb, var(--white) 12%, transparent); color: var(--white);
   font-size: 14px; cursor: pointer;
 }
-.detail-close:hover { background: rgba(255,255,255,.26); }
+.detail-close:hover { background: color-mix(in srgb, var(--white) 26%, transparent); }
 .detail-cols {
   display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   max-height: 90vh;
@@ -425,7 +425,7 @@ const configRows = (a) => {
 .dc-media {
   min-height: 0;
   display: flex; flex-direction: column;
-  background: #000;
+  background: var(--black);
 }
 .dc-video {
   width: 100%;
@@ -433,57 +433,57 @@ const configRows = (a) => {
   flex: 1;
   min-height: 0;
   object-fit: contain;
-  background: #000;
+  background: var(--black);
   display: block;
 }
 .dc-vmeta {
   flex: 0 0 auto;
   padding: 8px 12px;
-  font-size: 11px; color: #8a909c;
-  border-top: 1px solid #1c2029;
+  font-size: 11px; color: var(--text4);
+  border-top: 1px solid var(--border-inner);
 }
 .dc-info {
   min-height: 0; overflow-y: auto;
   padding: 18px 18px 16px;
   display: flex; flex-direction: column; gap: 16px;
-  scrollbar-width: thin; scrollbar-color: #3a4050 transparent;
+  scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent;
 }
 .dc-head { display: flex; flex-direction: column; gap: 6px; }
-.dc-title { font-size: 16px; font-weight: 700; color: #f2f3f5; word-break: break-word; }
-.dc-date { font-size: 11px; color: #6a707c; }
+.dc-title { font-size: 16px; font-weight: 700; color: var(--text1); word-break: break-word; }
+.dc-date { font-size: 11px; color: var(--text5); }
 
 .dc-sec { display: flex; flex-direction: column; gap: 8px; }
 .dc-sec-title {
-  font-size: 12px; font-weight: 600; color: #9aa0ab;
-  padding-bottom: 6px; border-bottom: 1px solid #1c2029;
+  font-size: 12px; font-weight: 600; color: var(--text4);
+  padding-bottom: 6px; border-bottom: 1px solid var(--border-inner);
 }
 .dc-prompt {
-  font-size: 13px; line-height: 1.65; color: #e8eaf0;
+  font-size: 13px; line-height: 1.65; color: var(--text2);
   max-height: 140px; overflow-y: auto;
-  background: #0e1015;
-  border: 1px solid #20232b; border-radius: 10px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-soft); border-radius: 10px;
   padding: 10px 12px;
   word-break: break-word;
   scrollbar-width: thin;
 }
 .dc-config {
-  background: #0e1015;
-  border: 1px solid #20232b; border-radius: 10px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-soft); border-radius: 10px;
   overflow: hidden;
 }
 .dc-cfg-row {
   display: flex; align-items: center; gap: 10px;
   padding: 7px 12px; font-size: 12px;
-  border-bottom: 1px solid #171a21;
+  border-bottom: 1px solid var(--surface-hover);
 }
 .dc-cfg-row:last-child { border-bottom: none; }
-.dc-cfg-k { flex: 0 0 92px; color: #7d838f; }
-.dc-cfg-v { color: #e8eaf0; font-variant-numeric: tabular-nums; }
+.dc-cfg-k { flex: 0 0 92px; color: var(--text4); }
+.dc-cfg-v { color: var(--text2); font-variant-numeric: tabular-nums; }
 
 .dc-refs { display: flex; flex-direction: column; gap: 6px; }
 .dc-ref { display: flex; align-items: center; gap: 8px; }
 .dc-ref-name {
-  font-size: 12px; color: #c9d2e0;
+  font-size: 12px; color: var(--text3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px;
 }
 
@@ -491,8 +491,8 @@ const configRows = (a) => {
   display: flex; align-items: center; gap: 10px;
   padding-top: 4px;
 }
-.dc-del { color: #f87171 !important; }
-.dc-del:hover { background: rgba(220,60,60,.18) !important; }
+.dc-del { color: var(--danger) !important; }
+.dc-del:hover { background: var(--danger-bg) !important; }
 .dc-actions .n-button:first-child { margin-left: 0; }
 .dc-del { margin-left: auto; }
 

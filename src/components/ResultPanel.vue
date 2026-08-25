@@ -53,34 +53,34 @@ watch(() => state.resultVideoUrl, () => {
 .result { width: min(860px, 100%); }
 .loading {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-  padding: 80px 0; font-size: 14px; color: #9aa0ab;
+  padding: 80px 0; font-size: 14px; color: var(--text4);
 }
 .loading-row { display: flex; align-items: center; gap: 10px; }
-.progress-text { font-size: 13px; color: #8a909c; font-weight: 500; font-variant-numeric: tabular-nums; }
+.progress-text { font-size: 13px; color: var(--text4); font-weight: 500; font-variant-numeric: tabular-nums; }
 .video-card {
-  border-radius: 14px; overflow: hidden; background: #000;
-  border: 1px solid #22252d; box-shadow: 0 8px 30px rgba(0,0,0,.5);
+  border-radius: 14px; overflow: hidden; background: var(--black);
+  border: 1px solid var(--border-soft); box-shadow: 0 8px 30px color-mix(in srgb, var(--black) 50%, transparent);
 }
-.video-card video { width: 100%; display: block; aspect-ratio: 16 / 9; background: #000; }
+.video-card video { width: 100%; display: block; aspect-ratio: 16 / 9; background: var(--black); }
 .video-meta { margin-top: 10px; }
-.result-subhead { margin-top: 22px; font-size: 14px; font-weight: 600; color: #dfe2e8; }
-.sub-count { font-size: 12px; color: #6a707c; font-weight: 400; margin-left: 4px; }
+.result-subhead { margin-top: 22px; font-size: 14px; font-weight: 600; color: var(--text2); }
+.sub-count { font-size: 12px; color: var(--text5); font-weight: 400; margin-left: 4px; }
 .history-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
   gap: 12px; margin-top: 12px;
 }
 .history-card {
-  position: relative; border-radius: 10px; overflow: hidden; background: #000;
+  position: relative; border-radius: 10px; overflow: hidden; background: var(--black);
   border: 2px solid transparent; cursor: pointer; transition: border-color .15s;
 }
-.history-card:hover { border-color: #2a2d36; }
-.history-card.active { border-color: #38bdf8; }
+.history-card:hover { border-color: var(--border); }
+.history-card.active { border-color: var(--accent); }
 .history-card video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
 .history-card :deep(.vthumb) { aspect-ratio: 16 / 9; object-fit: cover; }
 .history-card .h-label {
   position: absolute; left: 0; right: 0; bottom: 0;
-  padding: 14px 6px 4px; font-size: 10px; color: #fff;
-  background: linear-gradient(transparent, rgba(0,0,0,.75));
+  padding: 14px 6px 4px; font-size: 10px; color: var(--white);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--black) 75%, transparent));
 }
-.h-del { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; --n-color-hover: rgba(220,60,60,.9) !important; }
+.h-del { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; --n-color-hover: var(--danger-strong) !important; }
 </style>

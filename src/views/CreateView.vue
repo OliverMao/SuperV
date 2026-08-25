@@ -31,7 +31,7 @@ import { state } from '../store.js';
 .greeting {
   font-size: 30px;
   font-weight: 700;
-  color: #f2f3f5;
+  color: var(--text1);
   margin: 0 0 28px;
   letter-spacing: .5px;
 }

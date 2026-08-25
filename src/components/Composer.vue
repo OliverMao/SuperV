@@ -97,7 +97,7 @@ const isModelActive = (k) => k === 'r:' + state.resolution || k === 'a:' + state
 function withCheck(option, isActive) {
   return h('div', { style: 'display:flex;align-items:center;gap:10px;min-width:132px;' }, [
     h('span', { style: 'flex:1;' }, option.label),
-    isActive(option.key) ? h('span', { style: 'color:#38bdf8;font-weight:700;' }, '✓') : null
+    isActive(option.key) ? h('span', { style: 'color:var(--accent);font-weight:700;' }, '✓') : null
   ]);
 }
 </script>
@@ -122,7 +122,7 @@ function withCheck(option, isActive) {
         @drop.prevent="onDrop"
       >
         <n-button quaternary circle size="medium" class="attach-btn" title="添加参考（图像最多 9 个 / 视频最多 3 段 / 音频最多 3 段）" @click="fileInput && fileInput.click()">
-          <n-icon :size="18" color="#9aa0ab"><AddOutline /></n-icon>
+          <n-icon :size="18" color="var(--text4)"><AddOutline /></n-icon>
         </n-button>
 
         <n-input
@@ -135,7 +135,7 @@ function withCheck(option, isActive) {
         />
 
         <n-button quaternary circle size="medium" class="mic-btn" title="语音输入" @click="actions.toast('语音输入暂未支持')">
-          <n-icon :size="17" color="#9aa0ab"><MicOutline /></n-icon>
+          <n-icon :size="17" color="var(--text4)"><MicOutline /></n-icon>
         </n-button>
 
         <n-button
@@ -145,7 +145,7 @@ function withCheck(option, isActive) {
           @click="onSend()"
         >
           <span v-if="state.generating" class="btn-spinner"></span>
-          <n-icon v-else :size="18" color="#9aa0ab"><ArrowUpOutline /></n-icon>
+          <n-icon v-else :size="18" color="var(--text4)"><ArrowUpOutline /></n-icon>
         </n-button>
       </div>
     </template>
@@ -153,7 +153,7 @@ function withCheck(option, isActive) {
     <!-- 配置栏：智能体对话展开时也保持可用（可中途改步数/质量/分辨率/时长，并同步给智能体） -->
     <div class="toolbar" :class="{ 'toolbar-under-agent': state.agentActive }">      <n-dropdown :options="agentModeOptions" trigger="click" placement="top-start" :disabled="conversationStarted" @select="onAgentModeSelect" :render-label="o => withCheck(o, isAgentActive)">
         <n-button quaternary size="small" class="tool-btn" :class="{ 'tool-locked': conversationStarted }" :title="conversationStarted ? '对话已开始，模式不可更改（智能体的就是智能体的）' : '选择 Agent / Manual 模式'">
-          <n-icon :size="14" color="#38bdf8"><SparklesOutline /></n-icon>
+          <n-icon :size="14" color="var(--accent)"><SparklesOutline /></n-icon>
           <span class="tool-name">模式</span>
           <b class="tool-val">{{ state.agentMode === 'agent' ? 'Agent' : 'Manual' }}</b>
           <span class="tool-arrow" v-if="!conversationStarted">▾</span>
@@ -162,7 +162,7 @@ function withCheck(option, isActive) {
 
       <n-dropdown :options="skillOptions" trigger="click" placement="top-start" @select="onSkillSelect" :render-label="o => withCheck(o, isSkillActive)">
         <n-button quaternary size="small" class="tool-btn">
-          <n-icon :size="14" color="#38bdf8"><FlashOutline /></n-icon>
+          <n-icon :size="14" color="var(--accent)"><FlashOutline /></n-icon>
           <span class="tool-name">输出</span>
           <b class="tool-val">{{ state.quality }} · {{ state.duration }}s</b>
           <span class="tool-arrow">▾</span>
@@ -171,7 +171,7 @@ function withCheck(option, isActive) {
 
       <n-dropdown :options="modelOptions" trigger="click" placement="top-start" @select="onModelSelect" :render-label="o => withCheck(o, isModelActive)">
         <n-button quaternary size="small" class="tool-btn">
-          <n-icon :size="14" color="#38bdf8"><CubeOutline /></n-icon>
+          <n-icon :size="14" color="var(--accent)"><CubeOutline /></n-icon>
           <span class="tool-name">配置</span>
           <b class="tool-val">{{ state.resolution }} · {{ ASPECTS[state.aspectRatio].short }}</b>
           <span class="tool-arrow">▾</span>
@@ -181,7 +181,7 @@ function withCheck(option, isActive) {
       <n-popover trigger="click" placement="top-start" :width="330">
         <template #trigger>
           <n-button quaternary size="small" class="tool-btn">
-            <n-icon :size="14" color="#38bdf8"><SettingsOutline /></n-icon>
+            <n-icon :size="14" color="var(--accent)"><SettingsOutline /></n-icon>
             <span class="tool-name">高级</span>
           </n-button>
         </template>
@@ -237,38 +237,38 @@ function withCheck(option, isActive) {
 .input-bar {
   width: min(860px, 100%);
   display: flex; align-items: center; gap: 6px;
-  background: #1a1c22;
-  border: 1px solid #2a2d36;
+  background: var(--surface1);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 6px 8px;
   transition: border .2s, box-shadow .2s;
 }
-.input-bar.dragover { border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56,189,248,.14); }
-.attach-btn { flex: 0 0 auto; --n-color-hover: #22252d !important; }
+.input-bar.dragover { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.attach-btn { flex: 0 0 auto; --n-color-hover: var(--border-soft) !important; }
 .mic-btn { flex: 0 0 auto; }
-.send-btn { flex: 0 0 auto; --n-color: linear-gradient(135deg,#38bdf8,#6366f1) !important; --n-color-hover: linear-gradient(135deg,#4fc3f7,#7c6cf4) !important; --n-color-pressed: linear-gradient(135deg,#0ea5e9,#5650e8) !important; --n-color-disabled: linear-gradient(135deg,#38bdf8,#6366f1) !important; }
+.send-btn { flex: 0 0 auto; --n-color: linear-gradient(135deg,var(--accent-from),var(--accent-to)) !important; --n-color-hover: linear-gradient(135deg,var(--accent-hover),var(--accent-to-hover)) !important; --n-color-pressed: linear-gradient(135deg,var(--accent-pressed),var(--accent-to-pressed)) !important; --n-color-disabled: linear-gradient(135deg,var(--accent-from),var(--accent-to)) !important; }
 .btn-spinner {
   width: 15px; height: 15px;
-  border: 2px solid rgba(255,255,255,.35);
-  border-top-color: #ffffff;
+  border: 2px solid color-mix(in srgb, var(--white) 35%, transparent);
+  border-top-color: var(--white);
   border-radius: 50%;
   animation: spin .7s linear infinite;
   display: block;
 }
 .prompt-input { flex: 1; min-width: 0; }
 .prompt-input :deep(.n-input__textarea-el) {
-  font-size: 14px; color: #f2f3f5;
+  font-size: 14px; color: var(--text1);
   line-height: 22px; padding: 8px 2px;
   scrollbar-width: thin;
-  scrollbar-color: #3a4050 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 .prompt-input :deep(.n-input__textarea-el::-webkit-scrollbar) { width: 6px; height: 6px; }
 .prompt-input :deep(.n-input__textarea-el::-webkit-scrollbar-track) { background: transparent; }
 .prompt-input :deep(.n-input__textarea-el::-webkit-scrollbar-thumb) {
-  background: #3a4050; border-radius: 3px;
+  background: var(--scrollbar); border-radius: 3px;
 }
-.prompt-input :deep(.n-input__textarea-el::-webkit-scrollbar-thumb:hover) { background: #38bdf8; }
-.prompt-input :deep(.n-input__placeholder) { color: #565b66; }
+.prompt-input :deep(.n-input__textarea-el::-webkit-scrollbar-thumb:hover) { background: var(--accent); }
+.prompt-input :deep(.n-input__placeholder) { color: var(--text6); }
 
 .toolbar {
   width: min(860px, 100%);
@@ -278,18 +278,18 @@ function withCheck(option, isActive) {
 .toolbar-under-agent {
   flex: 0 0 auto;
   padding: 10px 6px 2px;
-  border-top: 1px solid #262931;
+  border-top: 1px solid var(--border);
 }
 .manual-confirm {
   width: min(860px, 100%);
   display: flex; align-items: center; gap: 10px;
-  padding: 8px 6px 0; font-size: 12px; color: #dfe1e6;
+  padding: 8px 6px 0; font-size: 12px; color: var(--text2);
 }
-.tool-btn { color: #7d838f; }
+.tool-btn { color: var(--text4); }
 .tool-btn :deep(.n-button__content) { gap: 6px; }
-.tool-name { font-size: 12px; color: #9aa0ab; }
-.tool-val { font-size: 12px; color: #6a707c; font-weight: 600; }
-.tool-arrow { font-size: 10px; color: #6a707c; }
+.tool-name { font-size: 12px; color: var(--text4); }
+.tool-val { font-size: 12px; color: var(--text5); font-weight: 600; }
+.tool-arrow { font-size: 10px; color: var(--text5); }
 .tool-locked { cursor: default; opacity: .55; }
 .tool-chip {
   display: inline-flex; align-items: center; gap: 6px;
@@ -299,7 +299,7 @@ function withCheck(option, isActive) {
 .tool-refs { margin-left: auto; }
 
 .adv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.adv-item label { display: block; font-size: 11px; color: #8a909c; margin-bottom: 4px; }
+.adv-item label { display: block; font-size: 11px; color: var(--text4); margin-bottom: 4px; }
 .adv-item :deep(.n-input-number) { width: 100%; }
 
 .hidden-input { display: none; }

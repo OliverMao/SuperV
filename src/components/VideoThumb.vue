@@ -30,11 +30,11 @@ watch(() => props.url, () => { posterFailed.value = false; });
   width: 100%; height: 100%;
   object-fit: cover;
   display: block;
-  background: #000;
+  background: var(--black);
 }
 .vthumb-ph {
   display: flex; align-items: center; justify-content: center;
-  color: #6a707c; background: #0e1015;
+  color: var(--text5); background: var(--bg-deep);
 }
 .vthumb-ph span { font-size: 22px; opacity: .55; }
 </style>

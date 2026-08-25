@@ -23,31 +23,31 @@ import { state, actions, getters } from '../store.js';
 }
 .ref-card {
   position: relative; width: 56px; height: 56px; flex: 0 0 56px;
-  border-radius: 9px; overflow: hidden; background: #000; border: 1px solid #2a2d36;
+  border-radius: 9px; overflow: hidden; background: var(--black); border: 1px solid var(--border);
 }
 .ref-card img, .ref-card video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .audio-thumb {
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
-  font-size: 20px; background: linear-gradient(135deg, #6a5acd, #3b82f6);
+  font-size: 20px; background: linear-gradient(135deg, var(--accent-from), var(--accent-to));
 }
 .ph-thumb {
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
   padding: 4px; box-sizing: border-box;
-  font-size: 8px; line-height: 1.2; color: #9aa0ab; text-align: center;
-  background: repeating-linear-gradient(45deg, #23262f, #23262f 6px, #1c1f27 6px, #1c1f27 12px);
+  font-size: 8px; line-height: 1.2; color: var(--text4); text-align: center;
+  background: repeating-linear-gradient(45deg, var(--border-soft), var(--border-soft) 6px, var(--border-inner) 6px, var(--border-inner) 12px);
   word-break: break-all; overflow: hidden;
 }
-.ref-card.restored { outline: 1px dashed #3a4050; }
+.ref-card.restored { outline: 1px dashed var(--scrollbar); }
 .badge {
   position: absolute; top: 2px; left: 2px; z-index: 2;
-  background: rgba(0,0,0,.6); color: #fff; border-radius: 4px;
+  background: color-mix(in srgb, var(--black) 60%, transparent); color: var(--white); border-radius: 4px;
   padding: 0 5px; font-size: 10px; line-height: 15px;
 }
 .rm {
   position: absolute; top: 2px; right: 2px; z-index: 2;
   width: 16px; height: 16px; line-height: 14px; padding: 0;
-  font-size: 13px; color: #fff; background: rgba(0,0,0,.6);
+  font-size: 13px; color: var(--white); background: color-mix(in srgb, var(--black) 60%, transparent);
   border: none; border-radius: 4px; cursor: pointer;
 }
-.rm:hover { background: rgba(220,60,60,.9); }
+.rm:hover { background: var(--danger-strong); }
 </style>

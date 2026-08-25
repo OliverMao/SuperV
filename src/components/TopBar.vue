@@ -33,7 +33,7 @@ async function onSelect(key) {
     >
       <n-button quaternary size="small" round class="user-btn">
         <template #icon>
-          <n-icon color="#a6abb6"><PersonCircleOutline /></n-icon>
+          <n-icon color="var(--text3)"><PersonCircleOutline /></n-icon>
         </template>
         {{ (state.user && (state.user.nickname || state.user.username)) || '未登录' }}
       </n-button>
@@ -49,5 +49,5 @@ async function onSelect(key) {
   pointer-events: none;
 }
 .topbar :deep(.n-button) { pointer-events: auto; }
-.user-btn { font-size: 12px; color: #a6abb6; }
+.user-btn { font-size: 12px; color: var(--text3); }
 </style>

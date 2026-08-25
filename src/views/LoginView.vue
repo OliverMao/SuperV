@@ -2,14 +2,15 @@
 import { ref, reactive } from 'vue';
 import { useRouter } from 'vue-router';
 import {
-  NButton, NInput, NIcon, NForm, NFormItem, NTabs, NTabPane
+  NButton, NInput, NIcon, NTabs, NTabPane
 } from 'naive-ui';
 import {
   PersonOutline, LockClosedOutline, LogInOutline, SparklesOutline,
-  MailOpenOutline, CodeSlashOutline
+  MailOpenOutline, CodeSlashOutline, CloseOutline
 } from '@vicons/ionicons5';
 import { actions } from '../store.js';
 import { message } from '../naive.js';
+import leftArt from '../assets/login-left.jpg';
 
 const router = useRouter();
 const tab = ref('login');
@@ -40,146 +41,243 @@ async function submit() {
     loading.value = false;
   }
 }
+
+function showPolicy(name) {
+  message.info(`《${name}》为平台通用协议（演示样式）`);
+}
+
+function goBack() {
+  if (window.history.length > 1) router.back();
+  else router.push('/');
+}
 </script>
 
 <template>
   <div class="login-page">
-    <!-- 氛围底图：径向光斑 + 网格 -->
-    <div class="bg">
-      <div class="bg-glow glow-1"></div>
-      <div class="bg-glow glow-2"></div>
-      <div class="bg-grid"></div>
+    <!-- 左：动漫插画视觉区（参考图左半部裁剪；叠加主题色染色层，随山峰主题换肤） -->
+    <div class="left-art" :style="{ backgroundImage: `url(${leftArt})` }">
+      <div class="art-tint"></div>
     </div>
 
-    <div class="login-card">
-      <div class="brand">
-        <div class="brand-logo">
-          <n-icon :size="26" color="#38bdf8"><SparklesOutline /></n-icon>
-        </div>
-        <div class="brand-title">K-Agent · 开始创作</div>
-        <div class="brand-sub">登录后开始视频创作</div>
-      </div>
+    <!-- 右：深色登录表单区 -->
+    <div class="right-panel">
+      <button class="close-btn" title="关闭" @click="goBack">
+        <n-icon :size="22"><CloseOutline /></n-icon>
+      </button>
 
-      <n-tabs v-model:value="tab" type="line" animated size="medium" class="auth-tabs">
-        <n-tab-pane name="login" tab="登录">
-          <n-form class="auth-form" @keydown.enter.prevent="submit">
-            <n-form-item label="用户名">
-              <n-input v-model:value="form.username" placeholder="用户名" size="large">
+      <div class="form-wrap">
+        <h1 class="title">欢迎登录</h1>
+
+        <n-tabs v-model:value="tab" type="line" animated class="auth-tabs">
+          <n-tab-pane name="login" tab="登录">
+            <div class="auth-form" @keydown.enter.prevent="submit">
+              <n-input v-model:value="form.username" placeholder="请输入用户名" size="large">
                 <template #prefix><n-icon><PersonOutline /></n-icon></template>
               </n-input>
-            </n-form-item>
-            <n-form-item label="密码">
-              <n-input v-model:value="form.password" type="password" show-password-on="click" placeholder="密码" size="large">
+              <n-input
+                v-model:value="form.password" type="password" show-password-on="click"
+                placeholder="请输入密码" size="large"
+              >
                 <template #prefix><n-icon><LockClosedOutline /></n-icon></template>
               </n-input>
-            </n-form-item>
-            <n-button type="primary" block size="large" :loading="loading" @click="submit">
-              <template #icon><n-icon><LogInOutline /></n-icon></template>
-              登 录
-            </n-button>
-          </n-form>
-        </n-tab-pane>
+            </div>
+          </n-tab-pane>
 
-        <n-tab-pane name="register" tab="注册">
-          <n-form class="auth-form" @keydown.enter.prevent="submit">
-            <n-form-item label="用户名">
-              <n-input v-model:value="form.username" placeholder="3-20 位字母、数字或下划线" size="large">
+          <n-tab-pane name="register" tab="注册">
+            <div class="auth-form" @keydown.enter.prevent="submit">
+              <n-input v-model:value="form.username" placeholder="用户名（3-20 位字母、数字或下划线）" size="large">
                 <template #prefix><n-icon><PersonOutline /></n-icon></template>
               </n-input>
-            </n-form-item>
-            <n-form-item label="昵称（可选）">
-              <n-input v-model:value="form.nickname" placeholder="展示昵称，默认同用户名" size="large">
+              <n-input v-model:value="form.nickname" placeholder="昵称（可选，默认同用户名）" size="large">
                 <template #prefix><n-icon><MailOpenOutline /></n-icon></template>
               </n-input>
-            </n-form-item>
-            <n-form-item label="密码">
-              <n-input v-model:value="form.password" type="password" show-password-on="click" placeholder="至少 6 位" size="large">
+              <n-input
+                v-model:value="form.password" type="password" show-password-on="click"
+                placeholder="密码（至少 6 位）" size="large"
+              >
                 <template #prefix><n-icon><LockClosedOutline /></n-icon></template>
               </n-input>
-            </n-form-item>
-            <n-form-item label="确认密码">
-              <n-input v-model:value="form.confirm" type="password" show-password-on="click" placeholder="再次输入密码" size="large">
+              <n-input
+                v-model:value="form.confirm" type="password" show-password-on="click"
+                placeholder="确认密码" size="large"
+              >
                 <template #prefix><n-icon><CodeSlashOutline /></n-icon></template>
               </n-input>
-            </n-form-item>
-            <n-button type="primary" block size="large" :loading="loading" @click="submit">
-              <template #icon><n-icon><SparklesOutline /></n-icon></template>
-              注 册
-            </n-button>
-          </n-form>
-        </n-tab-pane>
-      </n-tabs>
+            </div>
+          </n-tab-pane>
+        </n-tabs>
 
-      <div class="login-hint">内置账户：admin / admin123</div>
+        <!-- 协议行 -->
+        <p class="agreement">
+          登录即代表同意
+          <a @click="showPolicy('用户协议')">《用户协议》</a>
+          和<a @click="showPolicy('隐私政策')">《隐私政策》</a>
+        </p>
+
+        <!-- 主操作按钮 -->
+        <n-button class="submit-btn" block :loading="loading" @click="submit">
+          <template #icon>
+            <n-icon v-if="tab === 'login'"><LogInOutline /></n-icon>
+            <n-icon v-else><SparklesOutline /></n-icon>
+          </template>
+          {{ tab === 'login' ? '登 录' : '注 册' }}
+        </n-button>
+
+        <p class="hint">内置账户：admin / admin123</p>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .login-page {
-  position: relative;
+  display: flex;
   height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/* ===== 左：插画视觉区 ===== */
+.left-art {
+  position: relative;
+  width: 50%;
+  height: 100%;
+  flex: none;
+  background-size: cover;
+  background-position: center;
+}
+/* 主题色染色层：用 --accent-from / --accent-to 以 color 混合取色相，
+   使同一张插画自动带上当前山峰主题的色调（Everest 保持蓝调、Fuji 泛粉、K2 暖金/青/紫同理） */
+.art-tint {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  mix-blend-mode: color;
+  background:
+    radial-gradient(120% 90% at 28% 22%, color-mix(in srgb, var(--accent-from) 26%, transparent), transparent 55%),
+    radial-gradient(130% 95% at 78% 88%, color-mix(in srgb, var(--accent-to) 24%, transparent), transparent 60%);
+}
+/* 右侧边缘平滑过渡到深色面板，避免硬切割 */
+.left-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(to right, color-mix(in srgb, var(--bg) 0%, transparent) 82%, color-mix(in srgb, var(--bg) 35%, transparent) 96%, var(--bg) 100%);
+}
+
+/* ===== 右：登录表单区 ===== */
+.right-panel {
+  position: relative;
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
-  overflow: hidden;
-  background: #0a0b0e;
+  padding: 32px 24px;
 }
 
-/* 氛围背景 */
-.bg { position: absolute; inset: 0; overflow: hidden; }
-.bg-glow {
-  position: absolute; border-radius: 50%; filter: blur(80px); opacity: .5;
+.close-btn {
+  position: absolute;
+  top: 22px;
+  right: 26px;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--white) 8%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--white) 3%, transparent);
+  color: var(--text4);
+  cursor: pointer;
+  transition: all .2s;
 }
-.glow-1 { width: 480px; height: 480px; top: -140px; left: -120px; background: radial-gradient(circle, rgba(56,189,248,.28), transparent 70%); }
-.glow-2 { width: 520px; height: 520px; bottom: -180px; right: -140px; background: radial-gradient(circle, rgba(147,51,234,.22), transparent 70%); }
-.bg-grid {
-  position: absolute; inset: 0;
-  background-image:
-    linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
-  background-size: 48px 48px;
-  mask-image: radial-gradient(70% 60% at 50% 40%, #000 30%, transparent 100%);
-}
+.close-btn:hover { color: var(--text1); background: color-mix(in srgb, var(--white) 8%, transparent); }
 
-/* 卡片 */
-.login-card {
-  position: relative;
-  z-index: 1;
-  width: 380px;
-  max-width: 100%;
-  padding: 32px 36px 26px;
-  border-radius: 16px;
-  background: rgba(22,24,30,.82);
-  border: 1px solid rgba(255,255,255,.07);
-  box-shadow: 0 24px 64px rgba(0,0,0,.55), 0 4px 18px rgba(0,0,0,.35);
-  backdrop-filter: blur(18px);
-}
+.form-wrap { width: 340px; max-width: 100%; }
 
-.brand { text-align: center; margin-bottom: 18px; }
-.brand-logo {
-  width: 52px; height: 52px; margin: 0 auto 12px;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: 14px;
-  background: linear-gradient(135deg, rgba(56,189,248,.22), rgba(147,51,234,.18));
-  border: 1px solid rgba(56,189,248,.35);
-}
-.brand-title { font-size: 17px; font-weight: 700; color: #f2f3f5; }
-.brand-sub { font-size: 12px; color: #8a909c; margin-top: 5px; }
-
-.auth-tabs :deep(.n-tabs-nav .n-tabs-tab) { font-size: 14px; }
-.auth-form { margin-top: 6px; }
-.auth-form :deep(.n-form-item) { margin-bottom: 16px; }
-
-.login-hint {
-  margin-top: 18px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: rgba(56,189,248,.07);
-  border: 1px dashed rgba(56,189,248,.28);
-  font-size: 11.5px;
-  color: #7fb8d8;
+.title {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--text1);
   text-align: center;
+  letter-spacing: 1px;
+  margin-bottom: 8px;
+}
+
+/* 选项卡：选中态白色下划线、白色文字（贴近参考图） */
+.auth-tabs :deep(.n-tabs-nav) { justify-content: center; }
+.auth-tabs :deep(.n-tabs-nav .n-tabs-nav-scroll-content) { justify-content: center; }
+.auth-tabs :deep(.n-tabs-tab) {
+  font-size: 15px;
+  color: var(--text4);
+  padding: 6px 6px;
+}
+.auth-tabs :deep(.n-tabs-tab.n-tabs-tab--active) { color: var(--text0); }
+.auth-tabs :deep(.n-tabs-rail) { margin-top: 10px; }
+.auth-tabs :deep(.n-tabs-bar) { background-color: var(--text0); height: 2px; }
+.auth-tabs :deep(.n-tabs-pane) { padding-top: 22px; }
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 输入框：深灰填充、圆角（参考图输入框样式，主题默认 inputColor 已接近） */
+.auth-form :deep(.n-input) {
+  border-radius: 10px;
+  height: 46px;
+  font-size: 14px;
+}
+.auth-form :deep(.n-input .n-input__prefix) {
+  margin-right: 6px;
+  color: var(--text5);
+}
+
+/* 协议行 */
+.agreement {
+  margin-top: 18px;
+  font-size: 12px;
+  color: var(--text4);
+  text-align: center;
+}
+.agreement a {
+  color: var(--accent);
+  text-decoration: none;
+  margin: 0 2px;
+  cursor: pointer;
+}
+.agreement a:hover { color: var(--accent-hover); text-decoration: underline; }
+
+/* 主按钮：宽幅深灰圆角、浅灰白文字（参考图底部按钮） */
+.submit-btn {
+  margin-top: 16px;
+}
+.submit-btn :deep(.n-button) {
+  height: 46px;
+  border-radius: 10px;
+  background: var(--control);
+  color: var(--text1);
+  border: 1px solid color-mix(in srgb, var(--white) 6%, transparent);
+  font-size: 15px;
+  letter-spacing: 4px;
+  transition: background .2s;
+}
+.submit-btn :deep(.n-button:hover) { background: var(--control-hover); }
+.submit-btn :deep(.n-button:active) { background: var(--control-pressed); }
+.submit-btn :deep(.n-button .n-button__icon) { margin-right: 2px; }
+
+.hint {
+  margin-top: 20px;
+  font-size: 11.5px;
+  color: var(--text5);
+  text-align: center;
+}
+
+/* 窄屏：隐藏左侧插画，整屏深色居中表单 */
+@media (max-width: 860px) {
+  .left-art { display: none; }
 }
 </style>
