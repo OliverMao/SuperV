@@ -1,11 +1,12 @@
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import { NButton, NIcon, NInput, NTag, NSpin, NEmpty } from 'naive-ui';
 import { RefreshOutline, SearchOutline, PlayOutline, CloseOutline, ReturnUpBackOutline, TrashOutline, ChevronDownOutline } from '@vicons/ionicons5';
 import { actions, state } from '../store.js';
 import { message } from '../naive.js';
 import VideoThumb from '../components/VideoThumb.vue';
+import XgVideo from '../components/XgVideo.vue';
 
 const router = useRouter();
 const MAX_STACK = 5;   // 堆叠卡牌最多展开显示的层数（超出用 +N 折叠徽标表示）
@@ -15,7 +16,6 @@ const loading = ref(false);
 const errMsg = ref('');
 const keyword = ref('');
 const detailAsset = ref(null);   // 详情弹窗当前资产
-const videoEl = ref(null);
 
 // ---- 数据拉取：后端返回当前登录用户的全部视频资产（含每条视频的提示词与配置）----
 async function load() {
@@ -120,17 +120,11 @@ function fmtDate(ts) {
 // ---- 详情弹窗 ----
 function openDetail(a) {
   detailAsset.value = a;
-  nextTick(() => { if (videoEl.value) videoEl.value.play().catch(() => {}); });
 }
 function closeDetail() {
-  const v = videoEl.value;
-  if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
-  detailAsset.value = null;
+  detailAsset.value = null;   // 播放器由 XgVideo 管理生命周期，卸载即销毁，无需手动停播
 }
 function onKey(e) { if (e.key === 'Escape' && detailAsset.value) closeDetail(); }
-watch(() => detailAsset.value, (v) => {
-  if (v) nextTick(() => { if (videoEl.value) videoEl.value.play().catch(() => {}); });
-});
 
 // ---- 删除资产：只删资产记录，保留 mp4 文件，不影响对话内视频播放 ----
 function removeAsset(a) {
@@ -302,7 +296,7 @@ const configRows = (a) => {
         <div class="detail-cols">
           <!-- 左：播放器 -->
           <div class="dc-media">
-            <video ref="videoEl" :src="detailAsset.url" controls playsinline class="dc-video"></video>
+            <XgVideo :url="detailAsset.url" autoplay stretch class="dc-video" />
             <div class="dc-vmeta">{{ detailAsset.meta }}</div>
           </div>
           <!-- 右：信息 -->
@@ -677,15 +671,7 @@ const configRows = (a) => {
   display: flex; flex-direction: column;
   background: var(--black);
 }
-.dc-video {
-  width: 100%;
-  max-height: 100%;
-  flex: 1;
-  min-height: 0;
-  object-fit: contain;
-  background: var(--black);
-  display: block;
-}
+.dc-video { width: 100%; flex: 1; min-height: 0; background: var(--black); }
 .dc-vmeta {
   flex: 0 0 auto;
   padding: 8px 12px;

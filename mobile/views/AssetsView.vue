@@ -1,11 +1,12 @@
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import { NButton, NIcon, NInput, NTag, NSpin, NEmpty } from 'naive-ui';
 import { RefreshOutline, SearchOutline, PlayOutline, CloseOutline, ReturnUpBackOutline, TrashOutline } from '@vicons/ionicons5';
 import { actions, state } from '../../src/store.js';
 import { message } from '../../src/naive.js';
 import VideoThumb from '../../src/components/VideoThumb.vue';
+import XgVideo from '../../src/components/XgVideo.vue';
 
 const router = useRouter();
 
@@ -14,7 +15,6 @@ const loading = ref(false);
 const errMsg = ref('');
 const keyword = ref('');
 const detailAsset = ref(null);
-const videoEl = ref(null);
 
 // ---- 数据拉取：后端返回当前登录用户的全部视频资产 ----
 async function load() {
@@ -82,16 +82,10 @@ function fmtDate(ts) {
 // ---- 详情：打开 / 关闭 ----
 function openDetail(a) {
   detailAsset.value = a;
-  nextTick(() => { if (videoEl.value) videoEl.value.play().catch(() => {}); });
 }
 function closeDetail() {
-  const v = videoEl.value;
-  if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
-  detailAsset.value = null;
+  detailAsset.value = null;   // 播放器由 XgVideo 管理生命周期，卸载即销毁，无需手动停播
 }
-watch(() => detailAsset.value, (v) => {
-  if (v) nextTick(() => { if (videoEl.value) videoEl.value.play().catch(() => {}); });
-});
 
 // ---- 删除资产：只删资产记录，保留 mp4 文件 ----
 function removeAsset(a) {
@@ -197,7 +191,7 @@ onBeforeUnmount(() => { closeDetail(); });
       <div class="detail-sheet">
         <div class="ds-grip"></div>
         <div class="ds-media">
-          <video ref="videoEl" :src="detailAsset.url" controls playsinline class="ds-video"></video>
+          <XgVideo :url="detailAsset.url" autoplay class="ds-video" />
           <div class="ds-vmeta">{{ detailAsset.meta }}</div>
         </div>
         <div class="ds-info">
@@ -374,7 +368,7 @@ onBeforeUnmount(() => { closeDetail(); });
   background: var(--border); border-radius: 99px;
 }
 .ds-media { background: var(--black); }
-.ds-video { width: 100%; max-height: 46vh; object-fit: contain; display: block; background: var(--black); }
+.ds-video { width: 100%; display: block; background: var(--black); }
 .ds-vmeta {
   padding: 7px 12px; font-size: 10.5px; color: var(--text4);
   border-top: 1px solid var(--border-inner);

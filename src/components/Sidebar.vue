@@ -44,7 +44,7 @@ function isNavActive(fn) { return fn === activeNav.value; }
 // 「开始创作」宽面板只在对话（创作）页显示；资产/画布页仅保留细图标栏
 const isAssets = computed(() => route.path.startsWith('/assets') || route.path.startsWith('/canvas'));
 function railClick(item) {
-  if (item.fn === 'create') { router.push('/'); actions.toast('开始创作'); }
+  if (item.fn === 'create') { router.push('/'); }
   else if (item.fn === 'assets') { router.push('/assets'); }
   else if (item.fn === 'canvas') { router.push('/canvas'); }
   else actions.toast(`「${item.label}」栏目暂未开放`);

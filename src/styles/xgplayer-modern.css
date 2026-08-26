@@ -1,0 +1,190 @@
+/* =====================================================================
+ * xgplayer 扁平极简皮肤（flat · 参考原始预览控件设计）
+ * 仅作用于 .xgv 前缀；无毛玻璃（不启用 backdrop-filter）、无倍速按钮；
+ * 一切颜色一律走主题令牌 var(--token)/color-mix
+ * 控制条 = 全宽底部扁平条：[播放] [时间] [进度·亮蓝已播/灰未播·白圆滑块] [时长] [全屏]
+ * ===================================================================== */
+
+/* ---- 舞台容器：纯黑底 + 圆角跟随父级 ---- */
+.xgv.xgplayer,
+.xgv .xgplayer {
+  background: var(--black);
+  border-radius: inherit;
+  isolation: isolate;
+}
+
+/* =====================================================================
+ * ① 底部控制条：全宽扁平条（无圆角胶囊、无磨砂）
+ * ===================================================================== */
+.xgv .xgplayer-controls {
+  height: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 0;
+  padding: 2px 4px 3px;
+  box-sizing: border-box;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--black) 78%, transparent),
+    color-mix(in srgb, var(--black) 58%, transparent),
+    transparent
+  );
+  border: none;
+  box-shadow: none;
+}
+.xgv .xg-inner-controls {
+  position: static;
+  height: 34px;
+  bottom: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.xgv .xg-left-grid,
+.xgv .xg-right-grid {
+  display: flex;
+  align-items: center;
+}
+
+/* ---- 控制按钮：扁平无色块，仅 hover 变色 ---- */
+.xgv xg-icon:not(.xgplayer-time) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  width: 30px;
+  margin: 0;
+  border-radius: 6px;
+  transition: color .12s ease;
+}
+.xgv xg-icon:not(.xgplayer-time):hover { background: none; }
+.xgv xg-icon .xgplayer-icon {
+  position: static;
+  transform: none;
+  width: 17px;
+  height: 17px;
+}
+.xgv xg-icon .xgplayer-icon svg { width: 100%; height: 100%; }
+/* xgplayer 播放/暂停图标 viewBox 纵向偏差（3 -4 28 40），整体上移 3px 与时间码/全屏光学校齐 */
+.xgv .xgplayer-play .xgplayer-icon svg,
+.xgv .xgplayer-pause .xgplayer-icon svg {
+  transform: translateY(-3px);
+}
+.xgv xg-icon:hover .xgplayer-icon svg path,
+.xgv xg-icon:hover .xgplayer-icon svg circle { fill: var(--accent); }
+
+/* ---- 时间码：等宽小字（00:03 / 00:05） ---- */
+.xgv .xgplayer-time {
+  min-width: auto;
+  width: auto;
+  height: auto;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  padding: 0 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  font-family: inherit;
+  color: var(--white);
+  opacity: .9;
+  letter-spacing: .02em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.xgv .xgplayer-time .time-separator { opacity: .45; padding: 0 2px; }
+
+/* =====================================================================
+ * ② 进度条：细圆滑 + 亮蓝已播 / 灰未播 + 白色圆滑块
+ * ===================================================================== */
+.xgv .xgplayer-progress { height: 20px; }
+.xgv .xgplayer-progress-outer {
+  height: 3px;
+  border-radius: 999px;
+}
+.xgv .xgplayer-progress:hover .xgplayer-progress-outer { height: 5px; }
+.xgv .xgplayer-progress-inner {
+  background: color-mix(in srgb, var(--white) 24%, transparent);
+  border-radius: 999px;
+}
+.xgv .xgplayer-progress-cache {
+  background: color-mix(in srgb, var(--white) 46%, transparent);
+}
+.xgv .xgplayer-progress-played {
+  background: var(--accent);   /* 已播：主题亮蓝（默认山峰强调色） */
+}
+/* 滑块：白色小圆点，自然呈现 */
+.xgv .xgplayer-progress-btn {
+  width: 10px;
+  height: 10px;
+  background: var(--white);
+  border: none;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--black) 42%, transparent);
+}
+.xgv .xgplayer-progress-btn::before { display: none; }
+.xgv .xgplayer-progress-btn.active {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--black) 42%, transparent);
+}
+
+/* =====================================================================
+ * ③ 隐藏默认居中大播放/重播按钮（参考图无居中按钮）
+ * ===================================================================== */
+.xgv .xgplayer-start,
+.xgv .xgplayer-replay,
+.xgv .xgplayer-poster { display: none !important; }
+
+/* 进入遮罩：仅轻微压暗视频帧（透明无磨砂） */
+.xgv .xgplayer-enter {
+  background: color-mix(in srgb, var(--black) 18%, transparent);
+}
+
+/* =====================================================================
+ * ④ 加载动画：主题色细圆环（扁平时钟式）
+ * ===================================================================== */
+.xgv .xgplayer-loading { width: 40px; height: 40px; }
+.xgv .xgplayer-loading svg path { stroke: var(--accent) !important; stroke-width: 4 !important; }
+
+/* 缓冲转圈（enter 态）：细圆环 */
+.xgv .xgplayer-enter .xgplayer-enter-spinner {
+  width: 44px;
+  height: 44px;
+  background: none;
+}
+.xgv .xgplayer-enter .xgplayer-enter-spinner div { display: none; }
+.xgv .xgplayer-enter .xgplayer-enter-spinner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2.5px solid color-mix(in srgb, var(--white) 26%, transparent);
+  border-top-color: var(--accent);
+  animation: xgv-spin .85s linear infinite;
+}
+@keyframes xgv-spin { to { transform: rotate(360deg); } }
+
+/* =====================================================================
+ * ⑤ 其它扁平化：错误文字
+ * ===================================================================== */
+.xgv .xgplayer-error .xgplayer-error-text { color: var(--white); }
+
+/* =====================================================================
+ * ⑥ 未播放场景适配（画布内参考视频默认不自动播）
+ * xgplayer 官方在 nostart / autoplay 被拒时会把整个控制条钉死隐藏
+ * （hover/focus 也无法显示，必须点一下播放后才能出控制条）；
+ * 且本项目隐藏了居中大播放按钮，控制条是唯一播放入口。
+ * 这里取消 nostart 的永久隐藏，显隐完全交回官方 inactive/focus 机制：
+ * 初始隐藏 → hover 弹出 → 空闲 2.5s 收起。
+ * ===================================================================== */
+.xgv.xgplayer-nostart .xgplayer-controls,
+.xgv.xgplayer-not-allow-autoplay .xgplayer-controls {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+/* 鼠标离开 / 空闲（inactive）时仍按官方逻辑隐藏（需在上一组之后声明以同优先级胜出） */
+.xgv.xgplayer-inactive .xgplayer-controls,
+.xgv.xgplayer-inactive .controls-autohide {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}

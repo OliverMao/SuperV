@@ -5,6 +5,7 @@ import { AddOutline, SendOutline, SparklesOutline } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
 import { MODES, RESOLUTIONS, QUALITIES, ASPECTS } from '../config.js';
 import VideoThumb from './VideoThumb.vue';
+import XgVideo from './XgVideo.vue';
 
 // 一个对话 = 一个 pi session（放项目 agent/.pi/sessions/ 下），多轮共用同一 sessionId。
 // 对话轮次持久化在 store（state.agentTurns），随会话一起存储/复原。
@@ -467,7 +468,7 @@ defineExpose({ running, sendTurn });
     <!-- 视频放大查看（100px 预览点击后全屏播放） -->
     <div v-if="viewVideo" class="video-modal" @click.self="viewVideo = ''">
       <div class="video-modal-box">
-        <video :src="viewVideo" controls autoplay playsinline class="video-modal-video"></video>
+        <XgVideo :url="viewVideo" autoplay class="video-modal-video" />
         <button class="video-modal-close" title="关闭 (Esc)" @click="viewVideo = ''">✕</button>
       </div>
     </div>
@@ -476,7 +477,7 @@ defineExpose({ running, sendTurn });
     <div v-if="viewRef" class="video-modal" @click.self="viewRef = null">
       <div class="video-modal-box">
         <img v-if="viewRef.kind === 'image'" :src="viewRef.url" class="video-modal-video ref-modal-img" />
-        <video v-else-if="viewRef.kind === 'video'" :src="viewRef.url" controls autoplay playsinline class="video-modal-video"></video>
+        <XgVideo v-else-if="viewRef.kind === 'video'" :url="viewRef.url" autoplay class="video-modal-video" />
         <div v-else class="ref-modal-audio">
           <div class="ref-modal-name">🎵 {{ viewRef.name }}</div>
           <audio :src="viewRef.url" controls autoplay></audio>

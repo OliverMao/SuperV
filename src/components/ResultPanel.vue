@@ -1,15 +1,9 @@
 <script setup>
-import { ref, watch, nextTick } from 'vue';
 import { NTag, NButton, NIcon } from 'naive-ui';
 import { CloseOutline } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
 import VideoThumb from './VideoThumb.vue';
-
-const videoEl = ref(null);
-
-watch(() => state.resultVideoUrl, () => {
-  nextTick(() => { if (videoEl.value) videoEl.value.play().catch(() => {}); });
-});
+import XgVideo from './XgVideo.vue';
 </script>
 
 <template>
@@ -22,7 +16,7 @@ watch(() => state.resultVideoUrl, () => {
     </div>
 
     <div v-if="state.resultVideoUrl" class="video-card">
-      <video ref="videoEl" controls playsinline :src="state.resultVideoUrl"></video>
+      <XgVideo :url="state.resultVideoUrl" autoplay />
     </div>
     <div v-if="state.currentMeta" class="video-meta">
       <n-tag size="small" round :bordered="false" type="info">{{ state.currentMeta }}</n-tag>
@@ -61,7 +55,7 @@ watch(() => state.resultVideoUrl, () => {
   border-radius: 14px; overflow: hidden; background: var(--black);
   border: 1px solid var(--border-soft); box-shadow: 0 8px 30px color-mix(in srgb, var(--black) 50%, transparent);
 }
-.video-card video { width: 100%; display: block; aspect-ratio: 16 / 9; background: var(--black); }
+.video-card :deep(.xgv) { width: 100%; display: block; aspect-ratio: 16 / 9; background: var(--black); }
 .video-meta { margin-top: 10px; }
 .result-subhead { margin-top: 22px; font-size: 14px; font-weight: 600; color: var(--text2); }
 .sub-count { font-size: 12px; color: var(--text5); font-weight: 400; margin-left: 4px; }
@@ -75,7 +69,6 @@ watch(() => state.resultVideoUrl, () => {
 }
 .history-card:hover { border-color: var(--border); }
 .history-card.active { border-color: var(--accent); }
-.history-card video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; }
 .history-card :deep(.vthumb) { aspect-ratio: 16 / 9; object-fit: cover; }
 .history-card .h-label {
   position: absolute; left: 0; right: 0; bottom: 0;
