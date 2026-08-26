@@ -388,8 +388,9 @@ function onWheel(e) {
     view.z = nz;
     scheduleRefresh();
   } else {
+    // 普通滚轮只横向平移视窗（触控板横滚）；禁止纵向调整视窗上下，
+    // 纵向移动统一交给画布拖动（中键任意位置拖动 / 拖节点），避免误滚整张画布。
     view.x -= e.deltaX;
-    view.y -= e.deltaY;
   }
 }
 function zoomBy(factor) {
@@ -1512,14 +1513,14 @@ onBeforeUnmount(() => {
   position: absolute;
   border: 1px dashed var(--border);
   border-radius: 14px;
-  background: color-mix(in srgb, var(--white) 3%, transparent);
+  background: var(--panel-tint);
   cursor: default;
   z-index: 0;
 }
 .cv-group-frame.selected {
   border-color: var(--text4);
   background: color-mix(in srgb, var(--text4) 9%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--white) 4%, transparent);
+  box-shadow: 0 0 0 1px var(--panel-tint);
 }
 .cv-group-frame.selected .gf-label {
   border-color: var(--text4);
@@ -1580,7 +1581,7 @@ onBeforeUnmount(() => {
   position: absolute;
   z-index: 25;
   border: 1px solid var(--text3);
-  background: color-mix(in srgb, var(--white) 8%, transparent);
+  background: var(--overlay-glaze);
   pointer-events: none;
   border-radius: 2px;
 }
@@ -1660,7 +1661,7 @@ onBeforeUnmount(() => {
 .cv-node.selected {
   z-index: 3;
   border-color: var(--text4);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--white) 4%, transparent),
+  box-shadow: 0 0 0 1px var(--panel-tint),
               0 6px 18px color-mix(in srgb, var(--black) 40%, transparent);
 }
 .cv-node.dragging {
@@ -1708,7 +1709,7 @@ onBeforeUnmount(() => {
 }
 .nh-resize:hover {
   opacity: 1; color: var(--text3);
-  background: color-mix(in srgb, var(--white) 10%, transparent);
+  background: var(--overlay-hover);
 }
 .nh-re-ic { width: 15px; height: 15px; display: block; }
 

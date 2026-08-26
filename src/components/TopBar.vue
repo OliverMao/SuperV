@@ -2,12 +2,19 @@
 import { computed, h, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NButton, NIcon, NDropdown } from 'naive-ui';
-import { PersonCircleOutline, LogOutOutline } from '@vicons/ionicons5';
+import { PersonCircleOutline, LogOutOutline, SunnyOutline, MoonOutline } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
+import { activeMode, setMode } from '../styles/theme.js';
 
 const route = useRoute();
 const router = useRouter();
 const show = ref(false);
+
+// 明暗模式切换（与山峰主题正交；经 setMode 持久化后刷新，UI 展示“将要切到的模式”图标）
+const isDark = activeMode === 'dark';
+const modeIcon = isDark ? SunnyOutline : MoonOutline;
+const modeTitle = isDark ? '切换到浅色模式' : '切换到深色模式';
+function onToggleMode() { setMode(isDark ? 'light' : 'dark'); }
 
 // 各主页面在顶部栏展示的标题与副标题（随当前路由切换；开始创作页不需要标题，保留占位）
 const PAGE_TITLES = {
@@ -38,21 +45,29 @@ async function onSelect(key) {
       </template>
     </div>
 
-    <n-dropdown
-      trigger="click"
-      :options="options"
-      :show="show"
-      placement="bottom-end"
-      @update:show="v => show = v"
-      @select="onSelect"
-    >
-      <n-button quaternary size="small" round class="user-btn">
+    <div class="tb-right">
+      <n-button quaternary size="small" round class="mode-btn" :title="modeTitle" @click="onToggleMode">
         <template #icon>
-          <n-icon color="var(--text3)"><PersonCircleOutline /></n-icon>
+          <n-icon color="var(--text3)"><component :is="modeIcon" /></n-icon>
         </template>
-        {{ (state.user && (state.user.nickname || state.user.username)) || '未登录' }}
       </n-button>
-    </n-dropdown>
+
+      <n-dropdown
+        trigger="click"
+        :options="options"
+        :show="show"
+        placement="bottom-end"
+        @update:show="v => show = v"
+        @select="onSelect"
+      >
+        <n-button quaternary size="small" round class="user-btn">
+          <template #icon>
+            <n-icon color="var(--text3)"><PersonCircleOutline /></n-icon>
+          </template>
+          {{ (state.user && (state.user.nickname || state.user.username)) || '未登录' }}
+        </n-button>
+      </n-dropdown>
+    </div>
   </header>
 </template>
 
@@ -73,6 +88,9 @@ async function onSelect(key) {
 .tb-sub { font-size: 11.5px; color: var(--text5); }
 .topbar :deep(.n-button) { pointer-events: auto; }
 .user-btn { font-size: 12px; color: var(--text3); }
+.tb-right { display: flex; align-items: center; gap: 6px; pointer-events: auto; }
+.mode-btn { width: 30px; color: var(--text3); }
+.mode-btn:hover { color: var(--accent); }
 
 @media (max-width: 1180px) {
   .tb-sub { display: none; }

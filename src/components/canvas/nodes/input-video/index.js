@@ -1,5 +1,5 @@
 import { VideocamOutline } from '@vicons/ionicons5';
-import NodeView from '../input-image/NodeView.vue';
+import NodeView from './NodeView.vue';
 import Inspector from '../input-image/Inspector.vue';
 
 export default {

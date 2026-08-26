@@ -29,15 +29,41 @@ body {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* 滚动条 */
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: var(--scrollbar); }
+/* ===== 滚动隔离：每个组件自成一个滚动容器 =====
+ * 鼠标悬停在哪一层，滚轮就只滚那一层的滚动条，
+ * 滚到自身边缘即停，不再带动外层容器（阻止 scroll chaining）。
+ * 对可滚动容器生效，非滚动元素自动忽略；移动端也避免内层带动整页。 */
+* { overscroll-behavior: contain; }
+
+/* ===== 自定义滚动条（全站唯一样式，覆盖所有可滚动元素） =====
+ * WebKit（Chrome/Edge/Safari）与 Firefox 统一走 --scrollbar 令牌，
+ * 悬停（拖拽提示）用 --accent 强调；Naive UI 内置滚动条在 naive.js 接同一令牌。
+ * 组件内不要再各写一套 scrollbar 色值，统一用本全局规则（宽度可微调）。 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+::-webkit-scrollbar-corner { background: transparent; }
 
 /* Naive UI 下拉菜单文字 */
 .n-dropdown .n-dropdown-option-body { font-size: 13px; }
 .n-dropdown .n-dropdown-option-body__label { font-size: 13px; }
+
+/* ===== 浅色模式的“模式语境”微调 =====
+ * 绝大多数适配由 theme.js 的 lightBase 令牌切换自动完成，这里仅处理少量
+ * “同一天令牌在深浅底上含义相反”的角落：
+ *   · 登录页选项卡在深色面板用白色高亮，浅色面板下应改回强调色
+ *   · 对话页输入框（桌面 Composer + 移动端 ChatView）在浅底上不要硬边框，
+ *     拖拽高亮（.dragover）时仍保持 accent 描边
+ * html[data-mode] 由 main.js / index.html 注入。 */
+html[data-mode="light"] .auth-tabs .n-tabs-tab.n-tabs-tab--active { color: var(--accent); }
+html[data-mode="light"] .auth-tabs .n-tabs-tab:hover { color: var(--text2); }
+html[data-mode="light"] .auth-tabs .n-tabs-bar { background-color: var(--accent); }
+html[data-mode="light"] .input-bar:not(.dragover) { border-color: transparent; }
 
 /* ===== Toast（message 弹窗）样式优化 ===== */
 /* 深色玻璃：半透明底 + 背景模糊 */

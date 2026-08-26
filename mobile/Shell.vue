@@ -4,12 +4,18 @@ import { useRoute, useRouter } from 'vue-router';
 import { NButton, NIcon, NDropdown } from 'naive-ui';
 import {
   ChatbubbleEllipsesOutline, AlbumsOutline, AddOutline, TimeOutline,
-  PersonCircleOutline, LogOutOutline
+  PersonCircleOutline, LogOutOutline, SunnyOutline, MoonOutline
 } from '@vicons/ionicons5';
 import { state, actions } from '../src/store.js';
+import { activeMode, setMode } from '../src/styles/theme.js';
 
 const route = useRoute();
 const router = useRouter();
+
+// 明暗模式切换（图标展示“将要切到的模式”，持久化刷新后生效）
+const modeIcon = activeMode === 'dark' ? SunnyOutline : MoonOutline;
+const modeTitle = activeMode === 'dark' ? '切换到浅色模式' : '切换到深色模式';
+function onToggleMode() { setMode(activeMode === 'dark' ? 'light' : 'dark'); }
 
 // 顶部标题（按路由，与底部 Tab 联动）
 const TITLES = { '/': '对话', '/assets': '我的资产', '/canvas': '画布' };
@@ -60,6 +66,9 @@ function go(tab) {
             新对话
           </n-button>
         </template>
+        <n-button quaternary size="small" round class="mt-btn" :title="modeTitle" @click="onToggleMode">
+          <template #icon><n-icon :size="16" color="var(--text3)"><component :is="modeIcon" /></n-icon></template>
+        </n-button>
         <n-dropdown trigger="click" :options="userOptions" placement="bottom-end" @select="onUser">
           <n-button quaternary size="small" round class="mt-user">
             <template #icon><n-icon :size="16" color="var(--text3)"><PersonCircleOutline /></n-icon></template>

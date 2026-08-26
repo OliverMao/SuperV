@@ -143,6 +143,7 @@ function withCheck(option, isActive) {
           type="textarea"
           :autosize="{ minRows: 1, maxRows: 6 }"
           class="prompt-input"
+          :bordered="false"
           placeholder="输入想法，按 + 或点击上传参考，和 Agent 一起创作"
           @keydown.enter.exact.prevent="onSend"
         />

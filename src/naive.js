@@ -1,7 +1,11 @@
-import { darkTheme, createDiscreteApi } from 'naive-ui';
-import { palette } from './styles/theme.js';
+import { darkTheme, lightTheme, createDiscreteApi } from 'naive-ui';
+import { palette, activeMode } from './styles/theme.js';
 
-// 即梦风格深色主题覆盖（让 Naive UI 组件全站配色统一走 src/styles/theme.js 调色板）
+// 当前明暗模式对应的 Naive 基础主题（供 App.vue 的 <n-config-provider> 消费）
+export const naiveTheme = activeMode === 'light' ? lightTheme : darkTheme;
+
+// 主题覆盖（让 Naive UI 组件全站配色统一走 src/styles/theme.js 调色板；
+// palette 已随当前明暗模式 + 山峰主题生成，深浅模式自动接管）
 export const themeOverrides = {
   common: {
     primaryColor: palette.accent,
@@ -20,7 +24,10 @@ export const themeOverrides = {
     textColor2: palette.text3,
     textColor3: palette.text5,
     borderRadius: '8px',
-    borderRadiusSmall: '6px'
+    borderRadiusSmall: '6px',
+    // 内置滚动条（下拉/选择/滚动容器等）走统一的 --scrollbar 令牌，悬停强调色
+    scrollbarColor: palette.scrollbar,
+    scrollbarColorHover: palette.accent
   },
   Button: {
     borderRadiusTiny: '999px',
@@ -86,7 +93,7 @@ export const themeOverrides = {
   }
 };
 
-// 全局离散消息/对话框（可在 store 等非组件处调用）
+// 全局离散消息/对话框（可在 store 等非组件处调用，theme 跟随当前明暗模式）
 export const { message, dialog } = createDiscreteApi(['message', 'dialog'], {
-  configProviderProps: { theme: darkTheme, themeOverrides }
+  configProviderProps: { theme: naiveTheme, themeOverrides }
 });

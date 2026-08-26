@@ -204,7 +204,7 @@ onMounted(loadBgVideos);
   width: 100%;
   height: 100%;
   object-fit: cover;
-  background: #000;
+  background: var(--black);   /* 媒体底恒为黑（令牌），两模式一致 */
 }
 /* 主题色染色层：用 --accent-from / --accent-to 以 color 混合取色相，
    使同一张插画自动带上当前山峰主题的色调（Everest 保持蓝调、Fuji 泛粉、K2 暖金/青/紫同理） */
@@ -259,14 +259,14 @@ onMounted(loadBgVideos);
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid color-mix(in srgb, var(--white) 8%, transparent);
+  border: 1px solid var(--overlay-glaze);
   border-radius: 50%;
-  background: color-mix(in srgb, var(--white) 3%, transparent);
+  background: var(--panel-tint);
   color: var(--text4);
   cursor: pointer;
   transition: all .2s;
 }
-.close-btn:hover { color: var(--text1); background: color-mix(in srgb, var(--white) 8%, transparent); }
+.close-btn:hover { color: var(--text1); background: var(--overlay-hover); }
 
 .form-wrap { width: 340px; max-width: 100%; }
 
@@ -332,7 +332,7 @@ onMounted(loadBgVideos);
   border-radius: 10px;
   background: var(--control);
   color: var(--text1);
-  border: 1px solid color-mix(in srgb, var(--white) 6%, transparent);
+  border: 1px solid var(--overlay-glaze);
   font-size: 15px;
   letter-spacing: 4px;
   transition: background .2s;

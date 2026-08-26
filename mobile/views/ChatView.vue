@@ -156,6 +156,7 @@ onBeforeUnmount(() => { drawer.value = false; });
           type="textarea"
           :autosize="{ minRows: 1, maxRows: 5 }"
           class="prompt-input"
+          :bordered="false"
           placeholder="输入想法…"
           @keydown.enter.exact.prevent="onSend"
         />

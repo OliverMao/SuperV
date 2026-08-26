@@ -1,13 +1,13 @@
 <script setup>
 import { onUnmounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { NConfigProvider, NMessageProvider, NGlobalStyle, darkTheme, zhCN, dateZhCN } from 'naive-ui';
+import { NConfigProvider, NMessageProvider, NGlobalStyle, zhCN, dateZhCN } from 'naive-ui';
 import Sidebar from './components/Sidebar.vue';
 import TopBar from './components/TopBar.vue';
 import MobileShell from '../mobile/Shell.vue';
 import { isMobile } from './detect.js';
 import { state, actions } from './store.js';
-import { themeOverrides } from './naive.js';
+import { themeOverrides, naiveTheme } from './naive.js';
 
 const route = useRoute();
 const isLogin = () => route.path === '/login';   // 登录页全屏展示，不套布局
@@ -37,7 +37,7 @@ onUnmounted(() => {
 
 <template>
   <n-config-provider
-    :theme="darkTheme"
+    :theme="naiveTheme"
     :theme-overrides="themeOverrides"
     :locale="zhCN"
     :date-locale="dateZhCN"
