@@ -131,7 +131,8 @@ function snapshotParams() {
   return {
     resolution: state.resolution, aspectRatio: state.aspectRatio, quality: state.quality,
     duration: state.duration, width: state.width, height: state.height,
-    seed: state.seed, steps: state.steps, flowShift: state.flowShift, audioFlowShift: state.audioFlowShift
+    seed: state.seed, steps: state.steps, flowShift: state.flowShift, audioFlowShift: state.audioFlowShift,
+    modeAuto: state.modeAuto   // 生成模式手动/自动状态，随会话一起复原
   };
 }
 function snapshotRefs() {
@@ -183,6 +184,7 @@ function currentConv() {
 export const state = reactive({
   prompt: '',
   mode: 't2va',
+  modeAuto: true,                // 生成模式是否自动判定（Manual 里手动选「首图」等则 false，不随参考自动覆盖）
   agentMode: 'agent',            // 'manual' | 'agent'（智能体分析）默认 Agent
   agentActive: false,           // agent 对话面板是否展开（展开时隐藏欢迎区）
   sessionOpen: false,            // Manual 会话视图是否展开（生成后弹起统一对话面板）
@@ -319,6 +321,7 @@ export const actions = {
     state.pendingConfirm = null;
     state.refs.forEach(revokeRefUrl);
     state.refs = [];
+    state.modeAuto = true;               // 新对话回到「自动判定」，下轮参考变化重新自动匹配
     state.agentTurns = [];
     state.agentSessionId = '';
     state.agentTitleApplied = false;
@@ -449,6 +452,7 @@ export const actions = {
     if (typeof p.flowShift === 'number') state.flowShift = p.flowShift;
     if (typeof p.audioFlowShift === 'number') state.audioFlowShift = p.audioFlowShift;
     if (c.mode && MODES[c.mode]) state.mode = c.mode;
+    state.modeAuto = typeof p.modeAuto === 'boolean' ? p.modeAuto : true;   // 复原生成模式手动/自动状态（手动指定则不随参考覆盖）
     state.view = 'create';
     if (state.history.length) actions.showResult(state.history[0].url, state.history[0].meta);
     // 上次生成尚未完成 → 轮询任务直到拿到结果/失败（进度秒数由后端开始时间戳无缝衔接，用户无感）
@@ -519,12 +523,16 @@ export const actions = {
     if (imgs === 2) return 'first_last';    // 仅 2 图 → FL2VA 首尾帧
     return 'image';                         // ≥3 图 → Ref2VA 图像
   },
-  // 依据当前 refs 同步 mode（上传 / 删除 / 清空后调用）
+  // 依据当前 refs 同步 mode（上传 / 删除 / 清空后调用）；Manual 手动指定了生成模式时保持不动
   syncMode() {
+    if (!state.modeAuto) return;   // 用户已手动指定生成模式（如「首图」），不随参考变化自动覆盖
     state.mode = actions.autoMode(state.refs);
   },
   setMode(v) {
-    state.mode = v;
+    // 'auto' = 自动判定（与画布「视频生成」节点同一套语义）：随参考变化自动重新匹配
+    if (v === 'auto') { state.modeAuto = true; actions.syncMode(); return; }
+    state.modeAuto = false;        // 手动指定生成模式（如「首图」），此后不随参考变化覆盖
+    state.mode = MODES[v] ? v : state.mode;
     const allowed = getters.modeConfig().kinds;
     if (!allowed.length) {
       if (state.refs.length) { actions.clearRefs(); message.info('已切换到「单文本」模式，参考已清空'); }

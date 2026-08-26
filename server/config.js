@@ -47,14 +47,30 @@ export const CONFIG = {
   // 登录页背景视频（用户提供的大体积原片 + ffmpeg 压缩后的 _web 版，循环播放用压缩版）
   loginVideoDir: path.join(__dirname, 'data', 'loginPageVideo'),
 
-  // 历史对话 JSON 存储（后端为唯一数据源）
+  // 历史对话 / 资产 JSON 存储（仅用于首次启动一次性迁移到数据库；迁移完成后转 .bak 备份）
   dataDir: path.join(__dirname, 'data'),
   convFile: path.join(__dirname, 'data', 'conversations.json'),
+  assetFile: path.join(__dirname, 'data', 'assets.json'),
   logFile: path.join(__dirname, 'data', 'server.log'),
 
   // 用户账户 + 登录会话（token）持久化：重启不丢账号、不强制登出（token 7 天 TTL 到期自动清理）
   userFile: path.join(__dirname, 'data', 'users.json'),
   sessionFile: path.join(__dirname, 'data', 'sessions.json'),
+
+  // ---- 数据存储引擎（ORM 层，方言可切换，迁移 MySQL 只改配置不改代码）----
+  // 当前默认 SQLite（server/data/app.db），由 Sequelize 驱动（类似 Python 的 SQLAlchemy：
+  // 模型 / 查询 / 建表统一封装，底层方言可随时切换）。
+  // 迁移到 MySQL（mysql2 驱动已随依赖安装）：设置环境变量即可自动走 MySQL，代码零改动：
+  //   DB_DIALECT=mysql DB_HOST=127.0.0.1 DB_PORT=3306 DB_USER=root DB_PASSWORD=xxx DB_DATABASE=h3_web
+  db: {
+    dialect: process.env.DB_DIALECT || 'sqlite',        // sqlite | mysql
+    sqliteFile: path.join(__dirname, 'data', 'app.db'), // sqlite 文件路径
+    host: process.env.DB_HOST || '127.0.0.1',           // mysql
+    port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '',
+    database: process.env.DB_DATABASE || 'h3_web'
+  },
 
   // pi 智能体工作目录（仍在项目根 agent/，与开发 pi 隔离）
   agentDir: path.join(ROOT, 'agent'),

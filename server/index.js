@@ -12,7 +12,9 @@ import {
   listConversations, upsertConversation, deleteConversation, clearConversations
 } from './conversations.js';
 import { listAssets, createAsset, deleteAsset } from './assets.js';
-import { register, login, logout, me } from './users.js';
+import { register, login, logout, me, initUserStore } from './users.js';
+import { initDb } from './db/index.js';
+import { migrateFromJson } from './db/migrate.js';
 
 // ---------- 路由 ----------
 const server = http.createServer(async (req, res) => {
@@ -81,7 +83,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 405, { error: 'Method Not Allowed' });
     }
 
-    // 历史对话（后端 JSON 持久化，唯一数据源）
+    // 历史对话（数据库持久化，唯一数据源）
     if (pathOnly.startsWith('/api/conversations')) {
       const rest = pathOnly.slice('/api/conversations'.length).replace(/\/+$/, '');
       if (rest === '') {
@@ -107,10 +109,20 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// 启动时：登录页背景视频目录新增原片会自动压缩并加入播放列表（幂等，已有压缩版跳过）
-initLoginVideos();
+// 启动流程：连接数据库并建表/同步 schema → 一次性迁移旧 JSON 数据 → 惰性初始化登录页视频
+// （无需再手动维护 JSON；后续切 MySQL 只改环境变量，见 config.js db 段）
+async function main() {
+  await initDb();            // Sequelize 连接 + 建表 + 索引（SQLite 默认，可切 mysql）
+  await migrateFromJson();   // 旧 JSON → 数据库（一次性；成功后 JSON 转 .bak 备份）
+  await initUserStore();     // 清理过期会话 + 账户统计
+  initLoginVideos();         // 登录页背景视频：新增原片自动压缩并加入播放列表（幂等）
+  server.listen(CONFIG.port, '0.0.0.0', () => {
+    log(`h3-web server running at http://0.0.0.0:${CONFIG.port}`);
+    log(`static root: ${CONFIG.dist}  |  upstream: ${CONFIG.upstream}`);
+  });
+}
 
-server.listen(CONFIG.port, '0.0.0.0', () => {
-  log(`h3-web server running at http://0.0.0.0:${CONFIG.port}`);
-  log(`static root: ${CONFIG.dist}  |  upstream: ${CONFIG.upstream}`);
+main().catch((e) => {
+  log(`[boot] 启动失败: ${e && e.stack || e}`);
+  process.exit(1);
 });

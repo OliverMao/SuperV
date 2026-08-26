@@ -5,10 +5,10 @@ import {
 } from 'naive-ui';
 import {
   AddOutline, MicOutline, ArrowUpOutline, SparklesOutline,
-  FlashOutline, CubeOutline, SettingsOutline
+  FlashOutline, CubeOutline, SettingsOutline, LayersOutline
 } from '@vicons/ionicons5';
 import { state, actions, getters } from '../store.js';
-import { ASPECTS } from '../config.js';
+import { ASPECTS, MODES } from '../config.js';
 import RefStrip from './RefStrip.vue';
 import AgentPanel from './AgentPanel.vue';
 
@@ -22,6 +22,17 @@ const agentModeOptions = [
 ];
 function onAgentModeSelect(k) { actions.setAgentMode(k); }
 const isAgentActive = (k) => k === state.agentMode;
+
+// ---- 生成模式（Manual 手动模式可选手动指定：首图 / 首尾图 / 图像 / 视频等；自动判定随参考匹配）----
+// 与画布「视频生成」节点（components/canvas/nodes/process-generate）同一套选项
+const modeOptions = computed(() => [
+  { label: '自动判定', key: 'auto' },
+  ...getters.modeOptions().map(o => ({ label: o.label, key: o.value }))
+]);
+const genModeLabel = computed(() =>
+  state.modeAuto ? '自动判定' : (MODES[state.mode] ? MODES[state.mode].label : '自动判定'));
+const isGenModeActive = (k) => (k === 'auto' ? state.modeAuto : (!state.modeAuto && state.mode === k));
+function onModeSelect(key) { actions.setMode(key); }
 // 已开始的对话锁定模式：智能体的就是智能体的，不能中途切换
 const conversationStarted = computed(() => state.agentTurns.length > 0 || state.history.length > 0);
 // 会话视图：Agent 对话展开 / Manual 生成过（有对话轮次或结果）都弹起统一对话面板
@@ -159,6 +170,15 @@ function withCheck(option, isActive) {
           <span class="tool-name">模式</span>
           <b class="tool-val">{{ state.agentMode === 'agent' ? 'Agent' : 'Manual' }}</b>
           <span class="tool-arrow" v-if="!conversationStarted">▾</span>
+        </n-button>
+      </n-dropdown>
+
+      <n-dropdown v-if="state.agentMode === 'manual'" :options="modeOptions" trigger="click" placement="top-start" @select="onModeSelect" :render-label="o => withCheck(o, isGenModeActive)">
+        <n-button quaternary size="small" class="tool-btn">
+          <n-icon :size="14" color="var(--accent)"><LayersOutline /></n-icon>
+          <span class="tool-name">生成</span>
+          <b class="tool-val">{{ genModeLabel }}</b>
+          <span class="tool-arrow">▾</span>
         </n-button>
       </n-dropdown>
 

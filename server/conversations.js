@@ -1,19 +1,19 @@
-import fs from 'fs';
-import path from 'path';
-import { CONFIG } from './config.js';
+import { models } from './db/index.js';
 import { log } from './logger.js';
 import { sendJson, readJsonBody } from './util.js';
 import { authUser } from './users.js';
 
-// ===== 历史对话：后端为唯一数据源（server/data/conversations.json）=====
+// ===== 历史对话：数据库为唯一数据源（conversations 表）=====
 // REST API（对话按用户绑定 ownerId，全部需要登录，仅操作本人数据）：
 //   GET    /api/conversations           → 当前登录用户的全部对话（按 updatedAt 倒序）
 //   PUT    /api/conversations/:id       → 新建 / 覆盖保存本人对话
 //   DELETE /api/conversations/:id       → 删除本人对话
 //   DELETE /api/conversations           → 清空当前登录用户全部对话
+// 嵌套结构（params/refs/turns/results）以 JSON 字符串存 TEXT 列（两层方言通用）。
 
 const MODE_WHITELIST = ['t2va', 'first_frame', 'first_last', 'image', 'image_audio', 'video', 'mixed'];
 const KIND_WHITELIST = ['image', 'video', 'audio'];
+const MAX_PER_USER = 300;                     // 每人最多保留 300 条（与旧 JSON 版一致）
 
 const num = (v, d, min, max) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
 // v 为 null/undefined/空串 时返回默认值 d，否则返回截断后的 v（注意：必须使用默认值，否则空字段会变成空串）
@@ -22,7 +22,7 @@ const str = (v, d, max) => {
   return s.slice(0, max);
 };
 
-// 入库前消毒：字段白名单 + 长度/数量上限，防止脏数据/超大请求撑爆磁盘
+// 入库前消毒：字段白名单 + 长度/数量上限，防止脏数据/超大请求撑爆库
 export function sanitizeConv(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || '').replace(/[^\w-]/g, '').slice(0, 64);
@@ -94,85 +94,102 @@ export function sanitizeConv(raw) {
   return conv;
 }
 
-let cache = null;
+const parseJson = (s, d) => {
+  if (s == null || s === '') return d;
+  try { const v = JSON.parse(s); return v == null ? d : v; } catch (_) { return d; }
+};
 
-function ready() {
-  if (cache === null) {
-    try {
-      const raw = fs.readFileSync(CONFIG.convFile, 'utf8');
-      const arr = raw ? JSON.parse(raw) : [];
-      cache = Array.isArray(arr) ? arr.filter(c => c && c.id).map(sanitizeConv).filter(Boolean) : [];
-    } catch (_) { cache = []; }
-  }
-  return cache;
+// 数据库行 → 前端对象（重新过一遍 sanitizeConv，保证形状一致并过滤遗留脏字段）
+function rowToConv(row) {
+  if (!row) return null;
+  const d = row.get({ plain: true });
+  return sanitizeConv({
+    id: d.id,
+    ownerId: d.ownerId,
+    title: d.title,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+    prompt: d.prompt,
+    mode: d.mode,
+    videoTaskId: d.videoTaskId,
+    videoAnchorIndex: d.videoAnchorIndex,
+    params: parseJson(d.params, {}),
+    refs: parseJson(d.refs, []),
+    turns: parseJson(d.turns, []),
+    results: parseJson(d.results, [])
+  });
 }
-
-// 原子写：临时文件 + rename，避免写一半损坏
-function persist() {
-  const list = ready();
-  list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  // 容量上限：按用户各保留最近 300 条（多用户互不挤占）
-  const perUser = {};
-  const kept = [];
-  for (const c of list) {
-    const k = c.ownerId || '';
-    if ((perUser[k] || 0) >= 300) continue;
-    perUser[k] = (perUser[k] || 0) + 1;
-    kept.push(c);
-  }
-  fs.mkdirSync(path.dirname(CONFIG.convFile), { recursive: true });
-  const tmp = CONFIG.convFile + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(kept), 'utf8');
-  fs.renameSync(tmp, CONFIG.convFile);
+function convToRow(conv) {
+  return {
+    ...conv,
+    params: JSON.stringify(conv.params || {}),
+    refs: JSON.stringify(conv.refs || []),
+    turns: JSON.stringify(conv.turns || []),
+    results: JSON.stringify(conv.results || [])
+  };
+}
+// 供数据库迁移复用
+export function convToRowsForImport(arr) {
+  return arr.map(sanitizeConv).filter(Boolean).map(convToRow);
 }
 
 // ---- REST handlers（全部需要登录，且仅操作本人对话）----
-export function listConversations(req, res) {
-  const user = authUser(req);
+export async function listConversations(req, res) {
+  const user = await authUser(req);
   if (!user) return sendJson(res, 401, { error: '未登录或登录已过期' });
-  const list = ready()
-    .filter(c => c.ownerId === user.id)
-    .map(sanitizeConv)
-    .filter(Boolean);
+  const rows = await models.Conversation.findAll({
+    where: { ownerId: user.id },
+    order: [['updatedAt', 'DESC']]
+  });
+  const list = rows.map(rowToConv).filter(Boolean);
   log(`[conv] ${user.username} list -> ${list.length} 条`);
   sendJson(res, 200, list);
 }
 
 export async function upsertConversation(req, res, id) {
-  const user = authUser(req);
+  const user = await authUser(req);
   if (!user) return sendJson(res, 401, { error: '未登录或登录已过期' });
   let body = {};
   try { body = await readJsonBody(req); }
   catch (e) { return sendJson(res, 400, { error: e.message }); }
   const conv = sanitizeConv({ ...body, id, ownerId: user.id });
   if (!conv) return sendJson(res, 400, { error: '缺少有效 id' });
-  const list = ready();
-  // 仅覆盖本人对话（同 id 的他人对话不可见、不可写）
-  const i = list.findIndex(c => c.id === conv.id && c.ownerId === user.id);
-  if (i >= 0) list[i] = conv;
-  else list.push(conv);
-  try { persist(); log(`[conv] ${user.username} save ${conv.id} (${user.username} ${list.filter(c => c.ownerId === user.id).length} 条)`); return sendJson(res, 200, { ok: true, id: conv.id }); }
-  catch (e) { return sendJson(res, 500, { error: '保存失败: ' + e.message }); }
+
+  const where = { id: conv.id, ownerId: user.id };
+  const values = convToRow(conv);
+  const [row, created] = await models.Conversation.findOrCreate({ where, defaults: values });
+  if (!created) await row.update({ updatedAt: conv.updatedAt, ...values });
+  // 每人保留最近 MAX_PER_USER 条，多用户互不挤占
+  const total = await models.Conversation.count({ where: { ownerId: user.id } });
+  if (total > MAX_PER_USER) {
+    const overflow = await models.Conversation.findAll({
+      where: { ownerId: user.id },
+      order: [['updatedAt', 'ASC']],
+      limit: total - MAX_PER_USER
+    });
+    if (overflow.length) {
+      await models.Conversation.destroy({ where: { id: overflow.map(r => r.id) } });
+      log(`[conv] ${user.username} 容量清理 -> 移除 ${overflow.length} 条最旧对话`);
+    }
+  }
+  log(`[conv] ${user.username} save ${conv.id}（当前 ${Math.min(total, MAX_PER_USER)} 条）`);
+  return sendJson(res, 200, { ok: true, id: conv.id });
 }
 
-export function deleteConversation(req, res, id) {
-  const user = authUser(req);
+export async function deleteConversation(req, res, id) {
+  const user = await authUser(req);
   if (!user) return sendJson(res, 401, { error: '未登录或登录已过期' });
-  const list = ready();
-  const i = list.findIndex(c => c.id === id && c.ownerId === user.id);
-  if (i < 0) return sendJson(res, 404, { error: '未找到' });
-  list.splice(i, 1);
-  try { persist(); log(`[conv] ${user.username} delete ${id}`); return sendJson(res, 200, { ok: true }); }
-  catch (e) { return sendJson(res, 500, { error: '删除失败: ' + e.message }); }
+  const n = await models.Conversation.destroy({ where: { id, ownerId: user.id } });
+  if (!n) return sendJson(res, 404, { error: '未找到' });
+  log(`[conv] ${user.username} delete ${id}`);
+  return sendJson(res, 200, { ok: true });
 }
 
-export function clearConversations(req, res) {
-  const user = authUser(req);
+export async function clearConversations(req, res) {
+  const user = await authUser(req);
   if (!user) return sendJson(res, 401, { error: '未登录或登录已过期' });
-  const list = ready();
   // 仅清空当前用户自己的对话，保留其他用户数据
-  const keep = list.filter(c => c.ownerId !== user.id);
-  cache = keep;
-  try { persist(); log(`[conv] ${user.username} clear all (${user.username} 对话已清空)`); return sendJson(res, 200, { ok: true }); }
-  catch (e) { return sendJson(res, 500, { error: '清空失败: ' + e.message }); }
+  await models.Conversation.destroy({ where: { ownerId: user.id } });
+  log(`[conv] ${user.username} clear all（本人对话已清空）`);
+  return sendJson(res, 200, { ok: true });
 }
