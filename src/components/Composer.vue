@@ -24,6 +24,8 @@ function onAgentModeSelect(k) { actions.setAgentMode(k); }
 const isAgentActive = (k) => k === state.agentMode;
 // 已开始的对话锁定模式：智能体的就是智能体的，不能中途切换
 const conversationStarted = computed(() => state.agentTurns.length > 0 || state.history.length > 0);
+// 会话视图：Agent 对话展开 / Manual 生成过（有对话轮次或结果）都弹起统一对话面板
+const sessionOn = computed(() => state.agentActive || state.sessionOpen || state.agentTurns.length > 0 || state.history.length > 0);
 
 function onSend() {
   if (state.agentMode === 'agent') {
@@ -103,9 +105,9 @@ function withCheck(option, isActive) {
 </script>
 
 <template>
-  <div class="composer" :class="{ 'agent-active': state.agentActive }">
-    <!-- 内嵌智能体对话（ChatGPT 式，占据输入框上方区域） -->
-    <div v-if="state.agentActive" class="agent-slot">
+  <div class="composer" :class="{ 'agent-active': state.agentActive, 'session': sessionOn && !state.agentActive }">
+    <!-- 统一对话面板：Agent / Manual 会话都在这展示（含参考气泡、生成过程、结果） -->
+    <div v-if="sessionOn" class="agent-slot">
       <AgentPanel ref="agentPanelRef" />
     </div>
 
@@ -151,7 +153,7 @@ function withCheck(option, isActive) {
     </template>
 
     <!-- 配置栏：智能体对话展开时也保持可用（可中途改步数/质量/分辨率/时长，并同步给智能体） -->
-    <div class="toolbar" :class="{ 'toolbar-under-agent': state.agentActive }">      <n-dropdown :options="agentModeOptions" trigger="click" placement="top-start" :disabled="conversationStarted" @select="onAgentModeSelect" :render-label="o => withCheck(o, isAgentActive)">
+    <div class="toolbar" :class="{ 'toolbar-under-agent': sessionOn }">      <n-dropdown :options="agentModeOptions" trigger="click" placement="top-start" :disabled="conversationStarted" @select="onAgentModeSelect" :render-label="o => withCheck(o, isAgentActive)">
         <n-button quaternary size="small" class="tool-btn" :class="{ 'tool-locked': conversationStarted }" :title="conversationStarted ? '对话已开始，模式不可更改（智能体的就是智能体的）' : '选择 Agent / Manual 模式'">
           <n-icon :size="14" color="var(--accent)"><SparklesOutline /></n-icon>
           <span class="tool-name">模式</span>
@@ -219,8 +221,8 @@ function withCheck(option, isActive) {
   pointer-events: none;
 }
 .composer > * { pointer-events: auto; }
-/* agent 对话展开时：智能体占据中部弹性高度，输入条固定在底部 */
-.composer.agent-active {
+/* agent / Manual 会话展开时：智能体/对话面板占据中部弹性高度，输入条固定在底部 */
+.composer.agent-active, .composer.session {
   flex: 1 1 auto;
   min-height: 0;
   padding-top: 0;

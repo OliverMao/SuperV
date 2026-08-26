@@ -16,7 +16,7 @@ const errMsg = ref('');
 // 智能体方向的 loading 气泡：用户刚发送、还没等到真实回答产出时显示；
 // 一旦智能体开始输出内容（或给出结果卡片），loading 消失、被真正回答替换
 const showLoading = computed(() => {
-  if (!running.value) return false;
+  if (!running.value || !state.agentActive) return false;   // Manual 会话不用「导演思考」loading
   const arr = state.agentTurns;
   for (let i = arr.length - 1; i >= 0; i--) {
     const t = arr[i];
@@ -29,7 +29,20 @@ const reply = ref('');
 const replyInputEl = ref(null);
 const bodyEl = ref(null);
 const viewVideo = ref('');   // 放大查看的当前视频 url
+const viewRef = ref(null);   // 放大查看的当前参考 { kind, url, name }
 
+// ---- 用户气泡内的参考展示：ChatGPT 式随消息附上；多个参考用资产页同源的堆叠卡 ----
+const MAX_REFS = 5;                       // 参考气泡内最多展示的参考数（超出折叠为 +N）
+const userRefs = (t) => ((t && t.refs) || []).slice(0, MAX_REFS);
+const refsMore = (t) => Math.max(0, (((t && t.refs) || []).length) - MAX_REFS);
+const kindLabel = (k) => k === 'video' ? '视频' : k === 'audio' ? '音频' : '图像';
+// 展示 url：新建（blob）→ 本地；复原（仅缓存 id）→ 由缓存地址重建；都没有 → 空（占位）
+const refUrl = (r) => (r && (r.url || (r.id ? '/api/refs/' + r.id : ''))) || '';
+function openRef(r) {
+  const url = refUrl(r);
+  if (!url) return;
+  viewRef.value = { kind: r.kind, url, name: r.name || '参考' };
+}
 function scroll() {
   nextTick(() => { const el = bodyEl.value; if (el) el.scrollTop = el.scrollHeight; });
 }
@@ -104,7 +117,19 @@ function tryParse(text) {
 async function startTurn(content) {
   if (running.value) return;
   content = String(content || '').trim();
-  if (!content) return;   // 空内容：不建气泡、不发起请求
+  // 仅上传了参考、没输入文字：把参考登记进对话（无文字气泡），但暂不发起智能体请求
+  if (!content) {
+    if (state.agentActive && state.refs.length && !state.agentTurns.length) {
+      actions.ensureSession();
+      await actions.uploadRefs();
+      const turnRefs = state.refs.map(r => ({ id: r.id || '', name: r.name, kind: r.kind, url: r.url || '' }));
+      state.agentTurns.push({ role: 'user', content: '', refs: turnRefs });
+      actions.persistConversation();
+      scroll();
+      actions.toast('已记录参考，补充想法后即可开始创作');
+    }
+    return;
+  }
   // 首轮才带参考文件；继续对话时只传上次的对话（作为上下文），不传参考/生成的视频
   const isFirstTurn = state.agentTurns.length === 0;
   const priorConversation = state.agentTurns
@@ -112,7 +137,10 @@ async function startTurn(content) {
     .slice(-14)
     .map(t => ({ role: t.role, content: t.content }));
   actions.ensureSession();               // 当前对话 + sessionId
-  state.agentTurns.push({ role: 'user', content });
+  // 参考先上传到后端缓存拿稳定 id（幂等），随用户气泡快照落盘：刷新/重开后气泡里的参考仍能展示、追溯
+  await actions.uploadRefs();
+  const turnRefs = state.refs.map(r => ({ id: r.id || '', name: r.name, kind: r.kind, url: r.url || '' }));
+  state.agentTurns.push({ role: 'user', content, refs: turnRefs });
   actions.persistConversation();         // 用户消息先落盘
   running.value = true;
   phase.value = 'thinking';
@@ -220,7 +248,12 @@ function openVideo(v) {
   viewVideo.value = v.url;
   actions.showResult(v.url, v.meta);
 }
-function onKey(e) { if (e.key === 'Escape' && viewVideo.value) viewVideo.value = ''; }
+function onKey(e) {
+  if (e.key === 'Escape') {
+    if (viewRef.value) viewRef.value = null;
+    else if (viewVideo.value) viewVideo.value = '';
+  }
+}
 // 供父组件（Composer 输入框发送）继续对话
 function sendTurn(content) {
   startTurn(content);
@@ -230,7 +263,8 @@ onMounted(() => {
   actions.ensureSession();
   window.addEventListener('keydown', onKey);
   if (!state.agentTurns.length) {
-    if (state.prompt.trim()) {
+    // 仅智能体对话（非 Manual 会话视图）挂载时自动以当前输入开始首轮
+    if (state.agentActive && state.prompt.trim()) {
       const v = state.prompt.trim();
       state.prompt = '';               // 交棒给上方对话线程，不留在底部输入框
       startTurn(v);
@@ -252,8 +286,8 @@ defineExpose({ running, sendTurn });
     <!-- 头部：标题 + 状态 + 关闭 -->
     <div class="agent-head">
       <n-icon :size="16" color="var(--accent)"><SparklesOutline /></n-icon>
-      <b>棱镜 Agent</b>
-      <span class="agent-sub">· {{ state.refs.length ? '已带参考' : '无参考' }}</span>
+      <b>{{ state.agentActive ? '棱镜 Agent' : '生成记录' }}</b>
+      <span class="agent-sub">· {{ state.refs.length ? '已带参考' : '无参考' }}{{ state.agentActive ? '' : ' · Manual' }}</span>
       <n-button quaternary circle size="small" class="agent-close" @click="actions.newChat()" title="新对话">
         <n-icon :size="16" color="var(--accent)"><AddOutline /></n-icon>
       </n-button>
@@ -262,9 +296,29 @@ defineExpose({ running, sendTurn });
     <!-- 对话区（ChatGPT 式，实时流式显示） -->
     <div ref="bodyEl" class="agent-body">
       <div v-for="(t, i) in state.agentTurns" :key="i" class="msg">
-        <!-- 用户消息：右对齐（ChatGPT 风格）；空内容不渲染，避免空白气泡 -->
-        <div v-if="t.role === 'user' && t.content.trim()" class="msg-user">
-          <div class="bubble user">{{ t.content }}</div>
+        <!-- 用户消息：右对齐（ChatGPT 风格）；空内容不渲染，避免空白气泡。
+             有参考时把参考快照附进气泡（ChatGPT 式）；多个参考用资产页同源的堆叠卡 -->
+        <!-- 用户消息：右对齐；参考与文字分离为两个气泡，参考气泡在上方，文字气泡在下方 -->
+        <div v-if="t.role === 'user' && (t.content.trim() || userRefs(t).length)" class="msg-user">
+          <!-- 参考气泡（在上方）：一排缩略图，横向排列、超出换行，点击放大 -->
+          <div v-if="userRefs(t).length" class="bubble user refs-bubble">
+            <div
+              v-for="(r, ri) in userRefs(t)"
+              :key="(r.id || r.name || r.kind) + '-' + ri"
+              class="uref"
+              :title="'点击查看：' + (r.name || kindLabel(r.kind))"
+              @click="openRef(r)"
+            >
+              <img v-if="r.kind === 'image' && refUrl(r)" :src="refUrl(r)" alt="" />
+              <video v-else-if="r.kind === 'video' && refUrl(r)" :src="refUrl(r)" muted preload="metadata"></video>
+              <div v-else-if="r.kind === 'audio'" class="uref-icon">🎵</div>
+              <div v-else class="uref-icon">{{ kindLabel(r.kind) }}</div>
+              <span class="uref-badge">{{ kindLabel(r.kind) }}</span>
+            </div>
+            <div v-if="refsMore(t)" class="uref-more" :title="'还有 ' + refsMore(t) + ' 个参考'">+{{ refsMore(t) }}</div>
+          </div>
+          <!-- 文字气泡（在下方）；空文本不渲染，避免空白气泡 -->
+          <div v-if="t.content.trim()" class="bubble user">{{ t.content }}</div>
         </div>
         <!-- 智能体消息：左对齐 -->
         <div v-else class="msg-ai">
@@ -337,8 +391,8 @@ defineExpose({ running, sendTurn });
       </div>
     </div>
 
-    <!-- 底部操作区：动作按钮 + 常驻「继续对话」输入框，对话在线程上面接着 -->
-    <div class="agent-foot">
+    <!-- 底部操作区：动作按钮 + 常驻「继续对话」输入框（仅智能体对话显示；Manual 用 Composer 底部输入条） -->
+    <div v-if="state.agentActive" class="agent-foot">
       <div class="foot-actions">
         <template v-if="phase === 'asking' && currentResult()">
           <span class="ask-hint">✋ 有 {{ (currentResult().questions || []).length }} 个澄清问题待回答，也可直接接着说</span>
@@ -364,6 +418,19 @@ defineExpose({ running, sendTurn });
       <div class="video-modal-box">
         <video :src="viewVideo" controls autoplay playsinline class="video-modal-video"></video>
         <button class="video-modal-close" title="关闭 (Esc)" @click="viewVideo = ''">✕</button>
+      </div>
+    </div>
+
+    <!-- 参考放大查看（气泡内参考卡点击后弹出）：图像 / 视频 / 音频 -->
+    <div v-if="viewRef" class="video-modal" @click.self="viewRef = null">
+      <div class="video-modal-box">
+        <img v-if="viewRef.kind === 'image'" :src="viewRef.url" class="video-modal-video ref-modal-img" />
+        <video v-else-if="viewRef.kind === 'video'" :src="viewRef.url" controls autoplay playsinline class="video-modal-video"></video>
+        <div v-else class="ref-modal-audio">
+          <div class="ref-modal-name">🎵 {{ viewRef.name }}</div>
+          <audio :src="viewRef.url" controls autoplay></audio>
+        </div>
+        <button class="video-modal-close" title="关闭 (Esc)" @click="viewRef = null">✕</button>
       </div>
     </div>
   </div>
@@ -394,7 +461,7 @@ defineExpose({ running, sendTurn });
 .agent-body::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 3px; }
 
 .msg { display: flex; flex-direction: column; gap: 6px; }
-.msg-user { display: flex; justify-content: flex-end; }
+.msg-user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }   /* 参考气泡在上、文字气泡在下，均右对齐 */
 .msg-ai { display: flex; align-items: flex-start; gap: 8px; }
 .bubble {
   padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 1.6;
@@ -402,6 +469,42 @@ defineExpose({ running, sendTurn });
 }
 .bubble.user { background: var(--chat-user-bg); border: 1px solid var(--chat-user-border); border-top-right-radius: 3px; }
 .bubble.ai { background: var(--surface-hover); border: 1px solid var(--border-soft); border-top-left-radius: 3px; }
+
+/* 用户参考气泡（在上方）：一排缩略图，横向排列、超出换行；参考与文字分离 */
+.refs-bubble { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; max-width: 420px; }
+.uref {
+  position: relative; flex: 0 0 56px;
+  width: 56px; height: 56px; border-radius: 9px; overflow: hidden;
+  background: var(--black); border: 1px solid var(--border);
+  cursor: zoom-in;
+}
+.uref img, .uref video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.uref:hover { border-color: var(--accent); }
+.uref-icon {
+  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  font-size: 22px; color: var(--text4);
+  background: linear-gradient(135deg, var(--surface2), var(--surface3));
+}
+.uref-more {
+  flex: 0 0 56px; width: 56px; height: 56px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px; font-weight: 700; color: var(--text3);
+  background: var(--surface-hover); border: 1px dashed var(--border);
+}
+.uref-badge {
+  position: absolute; left: 2px; bottom: 2px;
+  background: color-mix(in srgb, var(--black) 62%, transparent); color: var(--white);
+  font-size: 9px; line-height: 14px; padding: 0 5px; border-radius: 4px; pointer-events: none;
+}
+/* 参考放大弹窗：图像 / 音频 */
+.ref-modal-img { object-fit: contain; background: var(--black); }
+.ref-modal-audio {
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  background: var(--surface3); border: 1px solid var(--border); border-radius: 12px;
+  padding: 28px 20px;
+}
+.ref-modal-name { font-size: 13px; color: var(--text2); word-break: break-all; max-width: 70vw; text-align: center; }
+.ref-modal-audio audio { width: 100%; }
 .bubble-ai-loading {
   display: inline-flex; align-items: center; gap: 8px;
   font-size: 12px; color: var(--text4); min-height: 34px;

@@ -1,13 +1,17 @@
 <script setup>
+import { computed } from 'vue';
 import ResultPanel from '../components/ResultPanel.vue';
 import Composer from '../components/Composer.vue';
 import HelpFab from '../components/HelpFab.vue';
 import { state } from '../store.js';
+
+// 会话视图（Agent / Manual 已开始对话）时隐藏欢迎语/结果面板，把区域让给统一对话面板
+const contentHidden = computed(() => state.agentActive || state.sessionOpen || state.agentTurns.length > 0 || state.history.length > 0);
 </script>
 
 <template>
-  <!-- 主内容区：无结果时欢迎语 / 有结果显示 + 底部输入条 -->
-  <section class="content" v-show="!state.agentActive">
+  <!-- 主内容区：无会话时欢迎语 / 有结果显示 + 底部输入条 -->
+  <section class="content" v-show="!contentHidden">
     <template v-if="!state.resultVideoUrl && !state.generating">
       <div class="greeting">你好，想创作什么？</div>
     </template>

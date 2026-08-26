@@ -72,7 +72,15 @@ export function sanitizeConv(raw) {
           video: (t && t.video && typeof t.video === 'object') ? {
             url: str(t.video.url, '', 400),
             meta: str(t.video.meta, '', 400)
-          } : null
+          } : null,
+          // 用户消息随气泡附带的参考快照（刷新/重开后仍能展示在气泡里）
+          refs: Array.isArray(t && t.refs)
+            ? t.refs.slice(0, 15).map(r => ({
+                id: str(r && r.id, '', 200),
+                name: str(r && r.name, '', 200),
+                kind: KIND_WHITELIST.includes(r && r.kind) ? r.kind : 'image'
+              }))
+            : []
         }))
       : [],
     results: Array.isArray(raw.results)

@@ -171,7 +171,8 @@ function cloneTurn(t) {
     content: t.content || '',
     thinking: t.thinking || '',
     result: t.result ? { mode: t.result.mode, prompt: t.result.prompt, questions: (t.result.questions || []).slice(), notes: t.result.notes || '', applied: !!t.result.applied } : null,
-    video: t.video ? { url: t.video.url || '', meta: t.video.meta || '' } : null   // 生成结果挂在对应智能体消息上
+    video: t.video ? { url: t.video.url || '', meta: t.video.meta || '' } : null,   // 生成结果挂在对应智能体消息上
+    refs: (t.refs || []).map(r => ({ id: r.id || '', name: r.name || '', kind: r.kind || '', url: r.url || '' }))   // 用户消息附带的参考快照
   };
 }
 function currentConv() {
@@ -184,6 +185,7 @@ export const state = reactive({
   mode: 't2va',
   agentMode: 'agent',            // 'manual' | 'agent'（智能体分析）默认 Agent
   agentActive: false,           // agent 对话面板是否展开（展开时隐藏欢迎区）
+  sessionOpen: false,            // Manual 会话视图是否展开（生成后弹起统一对话面板）
   refs: [],               // { file, name, url, kind }  kind: image|video|audio
   dragOver: false,
   resolution: '720p',
@@ -277,6 +279,7 @@ export const actions = {
     state.convId = null;
     rememberActiveConv('');
     state.agentTurns = [];
+    state.sessionOpen = false;
     state.agentSessionId = '';
     state.agentTitleApplied = false;
     state.history = [];
@@ -312,6 +315,7 @@ export const actions = {
     state.resultVideoUrl = '';
     state.currentMeta = '';
     state.agentActive = false;
+    state.sessionOpen = false;
     state.pendingConfirm = null;
     state.refs.forEach(revokeRefUrl);
     state.refs = [];
@@ -428,6 +432,7 @@ export const actions = {
     state.pendingConfirm = null;
     // 恢复后直接展开智能体对话线程，能立刻看到之前的对话（含生成结果）；无对话则留在普通结果视图
     state.agentActive = state.agentTurns.length > 0;
+    state.sessionOpen = state.agentTurns.length > 0;
     state.agentSessionId = (c.id || '') + '_a';
     state.convId = c.id;
     rememberActiveConv(c.id);
@@ -468,6 +473,7 @@ export const actions = {
       state.refs.forEach(revokeRefUrl);
       state.refs = [];
       state.agentTurns = [];
+      state.sessionOpen = false;
       state.agentSessionId = '';
       state.agentTitleApplied = false;
       state.history = [];
@@ -484,6 +490,7 @@ export const actions = {
     state.convId = null;
     rememberActiveConv('');
     state.agentTurns = [];
+    state.sessionOpen = false;
     state.agentSessionId = '';
     state.history = [];
     state.prompt = '';
@@ -582,6 +589,11 @@ export const actions = {
     state.refs.forEach(revokeRefUrl);
     state.refs = [];
     actions.syncMode();
+  },
+  // 把尚未上传后端缓存的参考文件传上去拿稳定 id（幂等：已有 id 跳过）。
+  // 智能体发送消息前调用：id 随用户气泡快照落盘，刷新/重开后气泡里的参考仍能展示、追溯。
+  async uploadRefs() {
+    await uploadRefFiles(state.refs);
   },
   validateRefs() {
     const imgs = state.refs.filter(r => r.kind === 'image').length;
@@ -739,7 +751,6 @@ export const actions = {
     if (!prompt) { message.error('请输入 Prompt'); return; }
     const refErr = actions.validateRefs();
     if (refErr) { message.error(refErr); return; }
-    const anchorIndex = anchor ? state.agentTurns.indexOf(anchor) : -1;   // 任务完成/恢复时把视频挂回该条消息
 
     // 高质量档（步数 > 5，如「验证」25 步、「发布」50 步）需确认后再生成：
     // 不用弹窗，把确认写进聊天线程（前端显示，不落库），点「确认生成」才真正调用
@@ -755,6 +766,18 @@ export const actions = {
       message.warning(`有 ${expired.length} 个参考文件未可用，请重新上传后再生成（${expired.map(r => r.name).join('、')}）`);
       return;
     }
+
+    // ---- Manual 模式也进统一对话线程：把本次 prompt + 参考快照登记成一条用户消息，
+    //      并预置一条 assistant 空消息作结果锚点；生成完成后结果视频挂回该锚点，
+    //      让「上传的参考 + 生成过程 + 结果」都体现在对话里（与 Agent 模式一致）----
+    if (!anchor && !state.agentActive) {
+      const turnRefs = state.refs.map(r => ({ id: r.id || '', name: r.name, kind: r.kind, url: r.url || '' }));
+      state.agentTurns.push({ role: 'user', content: prompt, refs: turnRefs });
+      state.agentTurns.push({ role: 'assistant', content: '', thinking: '', video: null });   // 结果锚点
+      state.sessionOpen = true;                      // 展开统一会话视图（Composer 弹起对话面板）
+    }
+    const genAnchor = (!anchor && !state.agentActive) ? state.agentTurns[state.agentTurns.length - 1] : (anchor || null);
+    const anchorIndex = genAnchor ? state.agentTurns.indexOf(genAnchor) : -1;   // 任务完成/恢复时把视频挂回该条消息
 
     // 参考缓存 id 已就绪，进入当前对话并保存构成（跨刷新可复原、无需重传）
     actions.persistConversation();
@@ -851,7 +874,7 @@ export const actions = {
       state.videoTaskId = '';          // 任务已完成：清掉恢复凭证（addToHistory 落盘时同步清掉）
       state.videoAnchorIndex = -1;
       actions.showResult(url, meta);
-      actions.addToHistory(url, meta, anchor);
+      actions.addToHistory(url, meta, genAnchor);
       actions.registerAsset({ url, meta, prompt });   // 资产独立登记（与对话解耦：删对话不影响资产，删资产不影响对话内播放）
       message.success(`生成成功！耗时 ${elapsed}s`);
     } catch (err) {
