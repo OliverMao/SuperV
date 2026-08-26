@@ -119,13 +119,17 @@ function rememberActiveConv(id) {
   try { localStorage.setItem(ACTIVE_CONV_KEY, id || ''); } catch (_) {}
 }
 function titleFromPrompt(p) {
-  // 本地标题提炼：清洗后截取 ≤18 字，优先在首个标点处断句，更接近总结而非硬切
+  // 手动模式标题：清洗后取输入前 10 个字符为标题
   const s = String(p || '').replace(/\s+/g, ' ').trim();
   if (!s) return '未命名对话';
-  const cut = 18;
-  const brk = s.search(/[，。！？,!?;；：:]/);
-  const end = (brk > 0 && brk <= cut) ? brk : cut;
-  return s.length > end ? s.slice(0, end) + '…' : s;
+  const cut = 10;
+  return s.length > cut ? s.slice(0, cut) + '…' : s;
+}
+// 元信息里的「质量档」：步数与预设档对应时显示档名（快速/中等质量/最高质量），
+// 非预设步数（如 agent 直接改步数）则回退显示当前选择的档位
+function qualityLabel() {
+  const hit = Object.entries(QUALITIES).find(([, s]) => s === state.steps);
+  return (hit && hit[0]) || state.quality;
 }
 function snapshotParams() {
   return {
@@ -171,7 +175,7 @@ function cloneTurn(t) {
     role: t.role,
     content: t.content || '',
     thinking: t.thinking || '',
-    result: t.result ? { mode: t.result.mode, prompt: t.result.prompt, questions: (t.result.questions || []).slice(), notes: t.result.notes || '', applied: !!t.result.applied } : null,
+    result: t.result ? { mode: t.result.mode, prompt: t.result.prompt, questions: (t.result.questions || []).slice(), notes: t.result.notes || '', configChanges: Object.assign({}, (t.result.configChanges || {})), applied: !!t.result.applied } : null,
     video: t.video ? { url: t.video.url || '', meta: t.video.meta || '' } : null,   // 生成结果挂在对应智能体消息上
     refs: (t.refs || []).map(r => ({ id: r.id || '', name: r.name || '', kind: r.kind || '', url: r.url || '' }))   // 用户消息附带的参考快照
   };
@@ -196,7 +200,7 @@ export const state = reactive({
   duration: 5,
   width: 1280,
   height: 720,
-  seed: 1101,
+  seed: -1,   // -1 = 随机种子（>0 时前端才会把 seed 传给后端，见生成 payload）
   steps: 5,
   flowShift: 12,
   audioFlowShift: 3.0,
@@ -372,8 +376,10 @@ export const actions = {
     c.videoAnchorIndex = Number.isInteger(state.videoAnchorIndex) ? state.videoAnchorIndex : -1;
     c.updatedAt = Date.now();
     // 标题规则：agent 对话的标题一律由智能体总结（applyAgentTitle）在每轮完成后更新，
-    // 用户发消息那一刻不改标题；无智能体对话（手动模式）才用输入本地归纳兜底
-    if (c.titleAuto !== false && !state.agentTurns.length) {
+    // 用户发消息那一刻不改标题；仅 Manual 模式（agent 面板未展开）用输入前 10 字符本地取名。
+    // 注意不能用 !agentTurns.length 判断：Manual 模式同样把轮次推进 agentTurns（统一对话线程），
+    // 判断依据必须是 agentActive（agent 面板是否展开）。
+    if (c.titleAuto !== false && !state.agentActive) {
       c.title = titleFromPrompt(state.prompt.trim() || '新对话');
       c.titleAuto = true;
     }
@@ -721,7 +727,7 @@ export const actions = {
         state.progressText = '';
         const endMs = Number(data.finishedAt || data.updatedAt) || baseMs;
         const secs = (Math.max(0, endMs - baseMs) / 1000).toFixed(1);
-        const meta = `${getters.modeLabel()} · ${state.width}×${state.height} · ${state.steps}步 · ${state.duration}s · ${secs}s`;
+        const meta = `${state.width}×${state.height} · ${qualityLabel()} · ${state.duration}s · 生成耗时：${secs}秒`;
         let anchor = null;
         if (anchorIndex >= 0 && state.agentTurns[anchorIndex] && state.agentTurns[anchorIndex].role === 'assistant') anchor = state.agentTurns[anchorIndex];
         state.videoTaskId = '';
@@ -878,7 +884,7 @@ export const actions = {
       if (!url) throw new Error('未收到生成结果');
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-      const meta = `${getters.modeLabel()} · ${state.width}×${state.height} · ${state.steps}步 · ${state.duration}s · ${elapsed}s`;
+      const meta = `${state.width}×${state.height} · ${qualityLabel()} · ${state.duration}s · 生成耗时：${elapsed}秒`;
       state.videoTaskId = '';          // 任务已完成：清掉恢复凭证（addToHistory 落盘时同步清掉）
       state.videoAnchorIndex = -1;
       actions.showResult(url, meta);

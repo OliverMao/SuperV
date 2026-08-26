@@ -3,7 +3,7 @@ import { ref, nextTick, onMounted, onBeforeUnmount, computed } from 'vue';
 import { NButton, NIcon, NInput } from 'naive-ui';
 import { AddOutline, SendOutline, SparklesOutline } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
-import { MODES } from '../config.js';
+import { MODES, RESOLUTIONS, QUALITIES, ASPECTS } from '../config.js';
 import VideoThumb from './VideoThumb.vue';
 
 // 一个对话 = 一个 pi session（放项目 agent/.pi/sessions/ 下），多轮共用同一 sessionId。
@@ -86,6 +86,49 @@ function displayContent(t) {
   return s;
 }
 
+// 解析智能体随方案给出的生成参数调整（config_changes）：只接受允许范围内的值，其余忽略；
+// 兼容模型偶尔把参数直接放在 JSON 顶层（而非 config_changes 内）的情况。
+function parseConfigChanges(o) {
+  const c = (o && typeof o.config_changes === 'object' && o.config_changes) || {};
+  const src = Object.assign({}, c);
+  ['resolution', 'quality', 'steps', 'duration', 'aspect_ratio'].forEach(k => {
+    if (src[k] === undefined && o && o[k] !== undefined) src[k] = o[k];
+  });
+  const out = {};
+  if (src.resolution && RESOLUTIONS[src.resolution]) out.resolution = String(src.resolution);
+  if (src.quality && QUALITIES[src.quality]) out.quality = String(src.quality);
+  const steps = Number(src.steps);
+  if (Number.isInteger(steps) && steps >= 1 && steps <= 150) out.steps = steps;
+  if ([4, 5, 10, 15].includes(Number(src.duration))) out.duration = Number(src.duration);
+  if (src.aspect_ratio && ASPECTS[src.aspect_ratio]) out.aspectRatio = String(src.aspect_ratio);
+  return out;
+}
+// 把智能体要求修改的生成参数应用到配置栏（立即生效，无需用户手动操作选项）
+function applyAgentConfig(res) {
+  const ch = (res && res.configChanges) || {};
+  const changed = [];
+  if (ch.aspectRatio) { actions.setAspect(ch.aspectRatio); changed.push(`画幅 ${state.aspectRatio}`); }
+  if (ch.resolution) { actions.setResolution(ch.resolution); changed.push(`分辨率 ${state.resolution}（${state.width}×${state.height}）`); }
+  if (ch.quality) { actions.setQuality(ch.quality); changed.push(`质量 ${state.quality}·${state.steps}步`); }
+  if (ch.steps) { state.steps = ch.steps; changed.push(`步数 ${state.steps}`); }
+  if (ch.duration) { state.duration = ch.duration; changed.push(`时长 ${state.duration}s`); }
+  if (changed.length) {
+    pushProc('参数', '已按你的要求调整生成参数：' + changed.join('、'));
+    actions.toast('智能体已调整生成参数：' + changed.join('、'));
+  }
+}
+// 结果卡片展示用：把本次智能体修改过的参数数成一行摘要
+function configSummary(ch) {
+  if (!ch || !Object.keys(ch).length) return '';
+  const parts = [];
+  if (ch.resolution) parts.push(`分辨率 ${ch.resolution}`);
+  if (ch.quality) parts.push(`质量 ${ch.quality}`);
+  if (ch.steps) parts.push(`步数 ${ch.steps}`);
+  if (ch.duration) parts.push(`时长 ${ch.duration}s`);
+  if (ch.aspectRatio) parts.push(`画幅 ${ch.aspectRatio}`);
+  return parts.join('、');
+}
+
 function tryParse(text) {
   const m = String(text || '').match(/\{[\s\S]*\}/);
   if (!m) return false;
@@ -97,10 +140,13 @@ function tryParse(text) {
         mode: o.mode,
         prompt: String(o.optimized_prompt || ''),
         questions,
-        notes: String(o.notes || '')
+        notes: String(o.notes || ''),
+        configChanges: parseConfigChanges(o)   // 智能体按用户要求直接改生成参数
       };
       const cur = state.agentTurns[state.agentTurns.length - 1];
       if (cur && cur.role === 'assistant') cur.result = res;
+      // 生成参数调整立即可用（即使还有澄清问题也先改好，下一轮生成直接生效）
+      if (Object.keys(res.configChanges).length) applyAgentConfig(res);
       phase.value = questions.length ? 'asking' : 'done';
       pushProc('解析', `推荐模式 ${MODES[o.mode].label}，问题 ${questions.length} 个`);
       // 智能体随方案一起给出的标题总结 → 更新当前对话标题（尊重用户手动命名）
@@ -344,6 +390,11 @@ defineExpose({ running, sendTurn });
                 </ul>
               </div>
               <div v-if="t.result.notes" class="rc-notes">{{ t.result.notes }}</div>
+              <!-- 智能体按用户要求自动调整的生成参数：一眼可见改动内容，无需手动去配置栏找 -->
+              <div v-if="configSummary(t.result.configChanges)" class="rc-row rc-config">
+                <span class="rc-label">⚙ 参数已调整</span>
+                <div class="rc-prompt rc-config-val">{{ configSummary(t.result.configChanges) }}</div>
+              </div>
             </div>
 
             <!-- 生成结果视频：100px 高的小预览，点击放大查看/播放 -->
@@ -539,6 +590,8 @@ defineExpose({ running, sendTurn });
 .rc-prompt { font-size: 13px; color: var(--text2); line-height: 1.6; }
 .rc-questions { margin: 0; padding-left: 18px; color: var(--text3); font-size: 13px; }
 .rc-notes { font-size: 12px; color: var(--text4); border-top: 1px solid var(--border-inner); padding-top: 6px; }
+.rc-config { border-top: 1px solid var(--border-inner); padding-top: 6px; }
+.rc-config .rc-config-val { color: var(--accent); font-size: 12px; }
 
 .proc { display: flex; flex-direction: column; gap: 6px; }
 .proc-title { font-size: 11px; color: var(--text6); }
