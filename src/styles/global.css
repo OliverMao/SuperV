@@ -15,6 +15,7 @@ body {
   background: var(--bg);
   color: var(--text1);
   height: 100vh;
+  height: 100dvh;   /* 移动端浏览器工具栏伸缩时跟随（桌面 dvh==vh，无副作用） */
   overflow: hidden;
 }
 

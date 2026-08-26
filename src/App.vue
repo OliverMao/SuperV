@@ -4,11 +4,14 @@ import { useRoute } from 'vue-router';
 import { NConfigProvider, NMessageProvider, NGlobalStyle, darkTheme, zhCN, dateZhCN } from 'naive-ui';
 import Sidebar from './components/Sidebar.vue';
 import TopBar from './components/TopBar.vue';
+import MobileShell from '../mobile/Shell.vue';
+import { isMobile } from './detect.js';
 import { state, actions } from './store.js';
 import { themeOverrides } from './naive.js';
 
 const route = useRoute();
-const isLogin = () => route.path === '/login';   // 登录页全屏展示，不套主布局
+const isLogin = () => route.path === '/login';   // 登录页全屏展示，不套布局
+const isMobileDevice = isMobile();               // 设备 UA 自动切换：手机 → 手机版布局+组件
 
 // 登录态变化时同步该用户的对话数据：
 //   · 登录/注册/恢复登录态（user 从 null → 有值）→ 拉取该用户历史对话
@@ -42,10 +45,13 @@ onUnmounted(() => {
   >
     <n-global-style />
     <n-message-provider placement="top">
-      <!-- 登录页：全屏（登录/注册），不显示侧栏与顶栏 -->
+      <!-- 登录页：全屏（登录/注册），不显示侧栏/顶栏/底部 Tab -->
       <router-view v-if="isLogin()" />
 
-      <!-- 已登录主布局：左侧导航 + 主区域 -->
+      <!-- 手机模式（UA 自动识别）：底部 Tab 壳 + 手机版页面 -->
+      <MobileShell v-else-if="isMobileDevice" />
+
+      <!-- 桌面模式主布局：左侧导航 + 主区域 -->
       <div v-else class="app-body">
         <Sidebar />
         <main class="main">
