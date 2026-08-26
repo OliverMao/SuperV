@@ -130,7 +130,7 @@ function del(i) {
   border-style: dashed;
   transition: border-color .15s, color .15s;
 }
-.ng-add:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); color: var(--accent); }
+.ng-add:hover { border-color: var(--text3); color: var(--text3); }
 .ng-img {
   width: 100%; height: 100%;
   object-fit: cover; display: block;
@@ -171,7 +171,7 @@ function del(i) {
   transition: border-color .15s, background .15s;
 }
 .nf-preview:hover, .nf-preview:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  border-color: var(--text3);
 }
 .nf-preview.empty { min-height: 86px; }
 .nf-img { width: 100%; max-height: 150px; object-fit: contain; background: var(--black); display: block; }
@@ -220,8 +220,8 @@ function del(i) {
   cursor: pointer;
   transition: border-color .12s, color .12s;
 }
-.nf-chip:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--border-soft)); }
-.nf-chip.act { border-color: color-mix(in srgb, var(--accent) 62%, var(--border-soft)); color: var(--accent); }
+.nf-chip:hover { border-color: var(--text4); }
+.nf-chip.act { border-color: var(--text3); color: var(--text3); }
 .nf-chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nf-chip-x { display: flex; color: var(--text6); border-radius: 3px; }
 .nf-chip-x:hover { color: var(--danger); }

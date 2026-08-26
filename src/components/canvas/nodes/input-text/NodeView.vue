@@ -27,7 +27,7 @@ defineProps({ node: { type: Object, required: true } });
   border: 1px solid var(--border-soft);
   transition: border-color .15s;
 }
-.nn-prompt:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-soft)); }
+.nn-prompt:focus-within { border-color: var(--text3); }
 .np-ic {
   position: absolute; top: 10px; left: 11px; z-index: 1;
   color: var(--text5); pointer-events: none;

@@ -16,7 +16,7 @@ export default {
   },
   inputs: [],
   outputs: [{ key: 'out', label: '文本' }],
-  link: { 'prompt.out': ['process-generate:prompt'] },
+  link: { 'prompt.out': ['generate.prompt'] },
   data: () => ({ text: '' }),
   view: NodeView,
   inspector: TextInspector

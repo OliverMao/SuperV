@@ -3,7 +3,7 @@
 // 画布工作流（#/canvas）
 // 拖拽式组件模型进行工作流编排：
 //   · 左侧「组件库」拖入/点击添加节点（提示词 / 图像 / 视频 / 音频 / 视频生成 / 输出）
-//   · 中央画布：拖动节点、圆点拖线连线、拖空白平移、滚轮缩放、单击选中
+//   · 中央画布：点击选中单个、左键框选多个、编组统一拖拽、中键平移、右键快速添加/编辑、滚轮缩放
 //   · 右侧「属性」面板编辑选中节点
 //   · 顶部「运行工作流」：沿连线收集提示词与参考 → 真实生成接口 → 成片落到输出节点
 //   · 工作流自动保存到 localStorage，参考文件缓存 id 可跨会话复原
@@ -13,7 +13,8 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
 import { NIcon } from 'naive-ui';
 import {
-  TrashOutline, CloseOutline, ExpandOutline, FlashOutline, GitBranchOutline, MoveOutline
+  TrashOutline, CloseOutline, ExpandOutline, FlashOutline, GitBranchOutline, MoveOutline,
+  AlbumsOutline, ContractOutline, CopyOutline
 } from '@vicons/ionicons5';
 import { message } from '../naive.js';
 import { actions } from '../store.js';
@@ -29,13 +30,18 @@ const NODE_KIND_LABEL = { image: '图像', video: '视频', audio: '音频' };
 // ============ 状态 ============
 const nodes = ref([]);
 const links = ref([]);
-const selectedId = ref(null);
-const draggingId = ref(null);                    // 正在拖动的节点 id（阴影抬升）
-const hoverPort = ref(null);                     // 连线拖拽中悬停的目标端口 id
-const view = reactive({ x: 0, y: 0, z: 1 });     // 画布平移 / 缩放
-const routes = ref([]);                          // 已连线的路径（内容坐标系）
-const tempLink = ref(null);                      // 拖线中的临时路径 { from, x, y }
-const portCache = {};                            // 端口中心点缓存（内容坐标系）
+const selectedId = ref(null);                 // 主选中节点（属性面板以此为准）
+const selectedIds = ref([]);                  // 多选集合（框选 / 组拖拽）
+const draggingId = ref(null);                 // 正在拖动的节点 id（阴影抬升）
+const hoverPort = ref(null);                  // 连线拖拽中悬停的目标端口 id
+const view = reactive({ x: 0, y: 0, z: 1 });  // 画布平移 / 缩放
+const routes = ref([]);                       // 已连线的路径（内容坐标系）
+const tempLink = ref(null);                   // 拖线中的临时路径 { from, x, y }
+const portCache = {};                         // 端口中心点缓存（内容坐标系）
+const marquee = reactive({ show: false, x: 0, y: 0, w: 0, h: 0 });  // 左键框选选框（stage 像素坐标）
+const groups = ref([]);                                            // 编组：[{ id, name, nodes: [nodeId] }]
+const activeGroupId = ref(null);          // 整组选中态：组边框高亮、组内节点不高亮（灰阶画布约定）
+const activeGroup = computed(() => groups.value.find(g => g.id === activeGroupId.value) || null);
 const running = ref(false);
 const progress = ref('');
 const status = ref('');
@@ -51,15 +57,181 @@ let connDrag = null;
 let nodeDrag = null;
 let resizeDrag = null;
 let pan = null;
+let boxDrag = null;   // 左键框选状态（起点的 stage 坐标）
+let grpDrag = null;   // 编组框整组拖拽状态
 let uid = 0;
 
 const SAVE_KEY = 'h3-canvas-workflow-v1';
 const stageEl = ref(null);
+const ctxMenu = reactive({ show: false, x: 0, y: 0, content: null });  // 右键组件选择器（stage 坐标 x/y + 落点内容坐标）
 
 const nodeById = id => nodes.value.find(n => n.id === id) || null;
 function newId(p) { return `${p}_${(++uid).toString(36)}_${Date.now().toString(36)}`; }
 
 const selected = computed(() => (selectedId.value ? nodeById(selectedId.value) : null));
+
+// ---- 多选辅助：isSelected / selectOnly（单选替换）/ clearSelection / removeSelected ----
+function isSelected(id) { return selectedIds.value.includes(id); }
+function selectOnly(n) {
+  if (!n) return;
+  activeGroupId.value = null;
+  selectedIds.value = [n.id];
+  selectedId.value = n.id;
+}
+function clearSelection() {
+  activeGroupId.value = null;
+  selectedIds.value = [];
+  selectedId.value = null;
+}
+function removeSelected() {
+  selectedIds.value.slice().forEach(id => removeNode(nodeById(id)));
+  clearSelection();
+}
+
+// ---- 编组（分组）：groupOf / 组框 / 编组 · 解散 / 全选 ----
+function groupOf(nodeId) {
+  return groups.value.find(g => g.nodes.includes(nodeId)) || null;
+}
+function selectedInGroup() {
+  return selectedIds.value.some(id => !!groupOf(id));
+}
+// 点击/拖拽一个节点时：若在编组内则选中整组，否则按普通单选处理
+function selectForGroup(n) {
+  const g = groupOf(n.id);
+  if (g) {
+    selectedIds.value = g.nodes.filter(id => nodeById(id));
+    selectedId.value = n.id;
+    activeGroupId.value = g.id;
+  } else if (selectedIds.value.includes(n.id)) {
+    selectedId.value = n.id;
+  } else {
+    selectOnly(n);
+  }
+}
+// 点击编组框区域（虚线包围盒 / 组标签）：直接选中整个编组
+function selectGroup(gid) {
+  const g = groups.value.find(x => x.id === gid);
+  if (!g) return;
+  const live = g.nodes.filter(id => nodeById(id));
+  selectedIds.value = live;
+  selectedId.value = live[0] || null;
+  activeGroupId.value = gid;
+  closeCtx();
+}
+// 编组框任意区域拖动整组：改用 window 级指针监听（不 setPointerCapture，否则双击会被重定向到框元素、组名双击失效），
+// 并加位移阈值，普通点击的画微抖动不会挪动整组；位移超阈值才进入整组拖拽。
+const GRP_MOVE_T = 4;
+function startGroupFrameDrag(e, gid) {
+  if (e.button !== 0) return;   // 中键交给画布平移
+  selectGroup(gid);
+  const g = groups.value.find(x => x.id === gid);
+  const list = (g ? g.nodes : []).map(id => {
+    const m = nodeById(id);
+    return m ? { id, x: m.x, y: m.y } : null;
+  }).filter(Boolean);
+  if (!list.length) return;
+  grpDrag = { gid, sx: e.clientX, sy: e.clientY, list, active: false };
+  window.addEventListener('pointermove', onGrpMove);
+  window.addEventListener('pointerup', onGrpUp);
+  window.addEventListener('pointercancel', onGrpUp);
+}
+function onGrpMove(e) {
+  if (!grpDrag || !e.buttons) return;
+  if (!grpDrag.active && Math.hypot(e.clientX - grpDrag.sx, e.clientY - grpDrag.sy) < GRP_MOVE_T) return;
+  grpDrag.active = true;
+  const dx = (e.clientX - grpDrag.sx) / view.z;
+  const dy = (e.clientY - grpDrag.sy) / view.z;
+  for (const it of grpDrag.list) {
+    const m = nodeById(it.id);
+    if (m) { m.x = it.x + dx; m.y = it.y + dy; }
+  }
+  scheduleRefresh();
+}
+function onGrpUp() {
+  if (!grpDrag) return;
+  window.removeEventListener('pointermove', onGrpMove);
+  window.removeEventListener('pointerup', onGrpUp);
+  window.removeEventListener('pointercancel', onGrpUp);
+  grpDrag = null;
+  refreshRoutes();
+  scheduleSave();
+}
+function groupSelected() {
+  const ids = selectedIds.value.filter(id => nodeById(id));
+  if (ids.length < 2) { message.warning('请先框选 / 多选至少 2 个节点再编组'); return; }
+  const g0 = groupOf(ids[0]);
+  // 选中恰好等于某个组 → 无需重复编组
+  if (g0 && g0.nodes.length === ids.length && ids.every(id => g0.nodes.includes(id))) {
+    message.info(`${g0.name} 已是编组`);
+    return;
+  }
+  // 把选中的节点从各自旧组移出（保证一个节点只属于一个组），并入新组
+  for (const g of groups.value) {
+    if (g.nodes.some(id => ids.includes(id))) g.nodes = g.nodes.filter(id => !ids.includes(id));
+  }
+  groups.value = groups.value.filter(g => g.nodes.length);   // 清掉因移出而变空的旧组
+  const name = `组 ${groups.value.length + 1}`;
+  const gid = newId('grp');
+  groups.value.push({ id: gid, name, nodes: ids.slice() });
+  activeGroupId.value = gid;   // 编组成立即整组选中：只亮组边框，不逐个高亮内部节点
+  message.success(`已编组「${name}」，点击组内任意节点即可整体拖拽`);
+}
+function ungroupSelected() {
+  const affected = new Set(selectedIds.value.map(id => groupOf(id)).filter(Boolean).map(g => g.id));
+  if (!affected.size) { message.warning('所选节点不在任何编组中'); return; }
+  const names = groups.value.filter(g => affected.has(g.id)).map(g => g.name).join(' / ');
+  groups.value = groups.value.filter(g => !affected.has(g.id));
+  activeGroupId.value = null;
+  message.success(`已解散编组：${names}`);
+}
+function selectAllNodes() {
+  activeGroupId.value = null;
+  selectedIds.value = nodes.value.map(n => n.id);
+  selectedId.value = selectedIds.value[0] || null;
+}
+// 判断当前选中是否恰好等于某个编组（用于 Ctrl+G 切换：是则解散，否则编组）
+function selectionIsExactlyGroup() {
+  const ids = selectedIds.value.filter(id => nodeById(id));
+  if (!ids.length) return false;
+  const g0 = groupOf(ids[0]);
+  return !!g0 && g0.nodes.length === ids.length && ids.every(id => g0.nodes.includes(id));
+}
+// 组框（内容坐标系，绘制在节点层下方）：取组内节点包围盒 + 内边距；顶部多留出名称标签及其下方 margin 的空间
+const groupFrames = computed(() => groups.value.map(g => {
+  const ns = g.nodes.map(id => nodeById(id)).filter(Boolean);
+  if (!ns.length) return null;
+  const xs = [], ys = [];
+  for (const n of ns) { xs.push(n.x, n.x + (n.w || 216)); ys.push(n.y, n.y + (n.h || 132)); }
+  const minX = Math.min(...xs), minY = Math.min(...ys);
+  return {
+    id: g.id, name: g.name,
+    x: minX - 10, y: minY - 40,
+    w: Math.max(...xs) - minX + 20, h: Math.max(...ys) - minY + 54
+  };
+}).filter(Boolean));
+function ctxDo(fn) { fn(); ctxMenu.show = false; }
+
+// ---- 编组名称：双击改名（in-place） ----
+const editGroup = reactive({ id: null, name: '' });
+function editGroupName(g) {
+  editGroup.id = g.id;
+  editGroup.name = g.name;
+  nextTick(() => {
+    const el = stageEl.value && stageEl.value.querySelector('.gf-input');
+    if (el) { el.focus(); el.select(); }
+  });
+}
+function commitGroupName() {
+  if (!editGroup.id) return;
+  const g = groups.value.find(x => x.id === editGroup.id);
+  const name = editGroup.name.trim();
+  if (g && name) g.name = name;    // 空名保留原名
+  cancelGroupName();
+}
+function cancelGroupName() {
+  editGroup.id = null;
+  editGroup.name = '';
+}
 
 // 网格背景：随缩放调整点阵尺寸、随平移调整起始位置（无限滚动网格感）
 const gridStyle = computed(() => ({
@@ -83,7 +255,7 @@ function addNode(type, x, y) {
               w: NODE_TYPES[type].w || null, h: NODE_TYPES[type].h || null,
               data: defaultData(type) };
   nodes.value.push(n);
-  selectedId.value = n.id;
+  selectOnly(n);
   nextTick(() => refreshRoutes());
   scheduleSave();
   return n;
@@ -98,10 +270,17 @@ function removeNode(n) {
   if (!n) return;
   nodes.value = nodes.value.filter(x => x.id !== n.id);
   links.value = links.value.filter(l => l.from !== n.id && l.to !== n.id);
+  // 从所属编组移除；组变空则解散
+  const g = groupOf(n.id);
+  if (g) {
+    g.nodes = g.nodes.filter(id => id !== n.id);
+    if (!g.nodes.length) groups.value = groups.value.filter(x => x.id !== g.id);
+  }
   if (n.type !== 'generate' && Array.isArray(n.data.files)) {
     n.data.files.forEach(f => { if (f.url && f.url.startsWith('blob:')) URL.revokeObjectURL(f.url); });
   }
-  selectedId.value = null;
+  selectedIds.value = selectedIds.value.filter(id => id !== n.id);
+  if (selectedId.value === n.id) selectedId.value = selectedIds.value[0] || null;
   nextTick(() => refreshRoutes());
   scheduleSave();
 }
@@ -113,7 +292,8 @@ function clearCanvas() {
   });
   nodes.value = [];
   links.value = [];
-  selectedId.value = null;
+  groups.value = [];
+  clearSelection();
   status.value = '';
   nextTick(() => refreshRoutes());
   scheduleSave();
@@ -193,9 +373,10 @@ function nodeIssue(n) {
 
 // ============ 画布平移 / 缩放 ============
 function onWheel(e) {
-  // 文本 / 输入控件内的滚轮只滚动控件自身，不触发画布平移或缩放（防止超长文本区滚动时带动整个画布）
+  // 文本 / 输入控件别的可滚动区域内的滚轮只滚动自身，不触发画布平移或缩放
   const t = e.target;
   if (t && t.closest && t.closest('textarea, input, select, [contenteditable]')) return;
+  if (t && t.closest && t.closest('.cv-ctx')) return;   // 右键菜单内部滚动只滚菜单，不影响画布
   if (e.ctrlKey || e.metaKey) {
     e.preventDefault();
     const sr = stageEl.value.getBoundingClientRect();
@@ -221,14 +402,22 @@ function zoomBy(factor) {
   view.z = nz;
   scheduleRefresh();
 }
-function stagePointerDown(e) {
-  if (e.button !== 0) return;
-  if (e.target.closest('.cv-node')) return;
-  selectedId.value = null;
+// 中键拖动画布统一入口：捕获指针并随移动平移视图
+function startPan(e) {
   pan = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
   stageEl.value.setPointerCapture(e.pointerId);
   stageEl.value.addEventListener('pointermove', onPanMove);
   stageEl.value.addEventListener('pointerup', onPanUp);
+  stageEl.value.addEventListener('pointercancel', onPanUp);
+}
+// 中键：任意位置（含节点上方）拖动平移画布，并阻止浏览器默认中键自动滚动
+function onStageMiddleDown(e) {
+  if (e.button !== 1) return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeCtx();
+  clearSelection();
+  startPan(e);
 }
 function onPanMove(e) {
   if (!pan) return;
@@ -240,6 +429,97 @@ function onPanUp(e) {
   pan = null;
   stageEl.value.removeEventListener('pointermove', onPanMove);
   stageEl.value.removeEventListener('pointerup', onPanUp);
+  stageEl.value.removeEventListener('pointercancel', onPanUp);
+}
+
+// ============ 左键：点击选中 / 长按·拖动框选（marquee） ============
+// 点按空白：未移动（或移动 < 阈值）＝ 点击（清空选择）；按住拖动（长按 / 直接拖动）＝ 框选多个节点。
+// 点击节点选中单个元素由节点自身的 pointerdown 处理。
+const BOX_MOVE_T = 4;   // 位移超过该阈值才进入框选（区分“点击”与“框选”/“长按”）
+function stagePointerDown(e) {
+  if (e.button !== 0) return;
+  if (e.target.closest('.cv-node')) return;
+  closeCtx();
+  clearSelection();
+  startBox(e);
+}
+function startBox(e) {
+  const sr = stageEl.value.getBoundingClientRect();
+  boxDrag = { sx: e.clientX - sr.left, sy: e.clientY - sr.top, pid: e.pointerId };
+  marquee.show = false; marquee.w = 0; marquee.h = 0;
+  stageEl.value.setPointerCapture(e.pointerId);
+  stageEl.value.addEventListener('pointermove', onBoxMove);
+  stageEl.value.addEventListener('pointerup', onBoxUp);
+  stageEl.value.addEventListener('pointercancel', onBoxUp);
+}
+function onBoxMove(e) {
+  if (!boxDrag) return;
+  const sr = stageEl.value.getBoundingClientRect();
+  const x = e.clientX - sr.left, y = e.clientY - sr.top;
+  if (!marquee.show && Math.hypot(x - boxDrag.sx, y - boxDrag.sy) < BOX_MOVE_T) return;
+  marquee.show = true;
+  marquee.x = Math.min(boxDrag.sx, x);
+  marquee.y = Math.min(boxDrag.sy, y);
+  marquee.w = Math.abs(x - boxDrag.sx);
+  marquee.h = Math.abs(y - boxDrag.sy);
+}
+function onBoxUp(e) {
+  if (!boxDrag) return;
+  stageEl.value.removeEventListener('pointermove', onBoxMove);
+  stageEl.value.removeEventListener('pointerup', onBoxUp);
+  stageEl.value.removeEventListener('pointercancel', onBoxUp);
+  const hadBox = marquee.show;
+  marquee.show = false;
+  if (hadBox) finishBox();     // 框选：与选框相交的节点全部选中
+  else boxDrag = null;         // 纯点击空白：选择保持清空（点击节点选中在其自身指针事件处理）
+}
+function finishBox() {
+  if (!boxDrag) return;
+  const cx = (marquee.x - view.x) / view.z;
+  const cy = (marquee.y - view.y) / view.z;
+  const cw = marquee.w / view.z, ch = marquee.h / view.z;
+  const ids = nodes.value.filter(n => {
+    const r = { x: n.x, y: n.y, w: n.w || 216, h: n.h || 132 };
+    return r.x < cx + cw && r.x + r.w > cx && r.y < cy + ch && r.y + r.h > cy;
+  }).map(n => n.id);
+  selectedIds.value = ids;
+  selectedId.value = ids[0] || null;
+  boxDrag = null;
+}
+
+// ============ 右键组件库选择器（右键画布 → 选组件 → 点击位置添加） ============
+function closeCtx() { ctxMenu.show = false; }
+function onStageContext(e) {
+  // 右键落在节点上：先把它（或其整组）设为选中，便于快捷编组 / 解散 / 删除
+  const nodeEl = e.target && e.target.closest ? e.target.closest('.cv-node') : null;
+  if (nodeEl && nodeEl.dataset && nodeEl.dataset.id) {
+    const n = nodeById(nodeEl.dataset.id);
+    if (n) selectForGroup(n);
+  }
+  const sr = stageEl.value.getBoundingClientRect();
+  const c = toContent(e.clientX, e.clientY);
+  ctxMenu.content = { x: c.x - 108, y: c.y - 32 };
+  ctxMenu.x = Math.max(6, Math.min(e.clientX - sr.left, sr.width - 208));
+  ctxMenu.y = Math.max(6, Math.min(e.clientY - sr.top, sr.height - 320));
+  ctxMenu.show = true;
+}
+function ctxAddNode(type) {
+  if (ctxMenu.show && ctxMenu.content) addNode(type, ctxMenu.content.x, ctxMenu.content.y);
+  ctxMenu.show = false;
+}
+// 右键菜单内滚轮：只滚菜单自身，既不带动画布平移/缩放，也不带动页面滚动（到顶/到底时阻止默认）
+function onCtxWheel(e) {
+  e.stopPropagation();
+  const el = e.currentTarget;
+  if (!el) return;
+  const d = e.deltaY || 0;
+  const atBottom = d > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+  const atTop = d < 0 && el.scrollTop <= 0;
+  if (atTop || atBottom) e.preventDefault();
+}
+function onWindowDown(e) {
+  // 点选择器以外任意位置（其它面板 / 其它节点 / 空画布）关闭右键菜单
+  if (ctxMenu.show && !(e.target && e.target.closest && e.target.closest('.cv-ctx'))) closeCtx();
 }
 function fitView() {
   if (!nodes.value.length) return;
@@ -258,12 +538,29 @@ function fitView() {
   nextTick(() => refreshRoutes());
 }
 
-// ============ 节点拖拽 ============
+// ============ 节点拖拽（组外节点整组多选拖；编组内子模块可自由单拖） ============
+// 点击节点正文：只选中该节点（编组内子模块也单独选中，便于独立编辑）
+function onNodeBodyDown(n) {
+  selectOnly(n);
+}
 function startNodeDrag(e, n) {
   if (e.button !== 0) return;
-  selectedId.value = n.id;
+  // 编组内子模块：自由单拖（只动该节点）；编组外的节点：保持多选整体拖
+  if (groupOf(n.id)) {
+    selectOnly(n);
+    nodeDrag = { sx: e.clientX, sy: e.clientY, list: [{ id: n.id, x: n.x, y: n.y }] };
+  } else {
+    if (selectedIds.value.includes(n.id)) selectedId.value = n.id;
+    else selectOnly(n);
+    nodeDrag = {
+      sx: e.clientX, sy: e.clientY,
+      list: selectedIds.value.map(id => {
+        const m = nodeById(id);
+        return m ? { id, x: m.x, y: m.y } : null;
+      }).filter(Boolean)
+    };
+  }
   draggingId.value = n.id;
-  nodeDrag = { id: n.id, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y };
   const el = e.currentTarget;
   if (el.setPointerCapture) { try { el.setPointerCapture(e.pointerId); } catch (_) {} }
   el.addEventListener('pointermove', onNodeMove);
@@ -271,10 +568,12 @@ function startNodeDrag(e, n) {
 }
 function onNodeMove(e) {
   if (!nodeDrag) return;
-  const n = nodeById(nodeDrag.id);
-  if (!n) return;
-  n.x = nodeDrag.ox + (e.clientX - nodeDrag.sx) / view.z;
-  n.y = nodeDrag.oy + (e.clientY - nodeDrag.sy) / view.z;
+  const dx = (e.clientX - nodeDrag.sx) / view.z;
+  const dy = (e.clientY - nodeDrag.sy) / view.z;
+  for (const it of nodeDrag.list) {
+    const m = nodeById(it.id);
+    if (m) { m.x = it.x + dx; m.y = it.y + dy; }
+  }
   scheduleRefresh();
 }
 function onNodeUp(e) {
@@ -291,7 +590,7 @@ function onNodeUp(e) {
 // ============ 节点尺寸拖拽（三条线把手） ============
 function startResize(e, n) {
   if (e.button !== 0) return;
-  selectedId.value = n.id;
+  selectOnly(n);
   const el = e.currentTarget.closest('.cv-node');
   if (!el) return;
   resizeDrag = { id: n.id, sx: e.clientX, sy: e.clientY, ow: el.offsetWidth, oh: el.offsetHeight };
@@ -508,10 +807,24 @@ function onKey(e) {
   const tag = (e.target && e.target.tagName) || '';
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
   if (e.target && e.target.closest && e.target.closest('.n-input, .n-select')) return;
-  if ((e.key === 'Delete' || e.key === 'Backspace') && selected.value) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
     e.preventDefault();
-    removeNode(selected.value);
+    selectAllNodes();
+    return;
   }
+  // Ctrl+G 编组 / 取消编组（多选后）；编组后再次 Ctrl+G 直接解散
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+    e.preventDefault();
+    if (e.shiftKey || selectionIsExactlyGroup()) ungroupSelected();
+    else groupSelected();
+    return;
+  }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.value.length) {
+    e.preventDefault();
+    removeSelected();
+    return;
+  }
+  if (e.key === 'Escape') closeCtx();
 }
 
 // ============ 持久化（localStorage 自动保存 / 复原） ============
@@ -522,6 +835,7 @@ function scheduleSave() {
 function saveWorkflow() {
   const data = {
     v: 1,
+    groups: groups.value.map(g => ({ id: g.id, name: g.name, nodes: g.nodes.slice() })),
     nodes: nodes.value.map(n => ({
       id: n.id, type: n.type, x: n.x, y: n.y,
       w: n.w || null, h: n.h || null,
@@ -550,7 +864,15 @@ function loadWorkflow() {
     });
     nodes.value = d.nodes;
     links.value = d.links || [];
-    selectedId.value = null;
+    // 恢复编组：丢弃指向不存在节点的成员，空组自动删掉
+    groups.value = (d.groups || [])
+      .filter(g => Array.isArray(g.nodes) && g.nodes.length)
+      .map(g => ({
+        id: g.id || newId('grp'), name: g.name || '组',
+        nodes: g.nodes.filter(id => d.nodes.some(n => n.id === id))
+      }))
+      .filter(g => g.nodes.length);
+    clearSelection();
     return true;
   } catch (_) { return false; }
 }
@@ -577,7 +899,7 @@ function seedExample() {
     { id: newId('lnk'), from: pid, fromPort: 'out', to: gid, toPort: 'prompt' },
     { id: newId('lnk'), from: gid, fromPort: 'result', to: oid, toPort: 'video' }
   ];
-  selectedId.value = null;
+  clearSelection();
   nextTick(() => { refreshRoutes(); fitView(); });
   scheduleSave();
 }
@@ -748,7 +1070,7 @@ async function runWorkflow() {
     const outNode = nodes.value.find(n =>
       n.type === 'output' && links.value.some(l => l.from === gen.id && l.fromPort === 'result' && l.to === n.id)
     );
-    if (outNode) { outNode.data.resultUrl = url; outNode.data.meta = meta; selectedId.value = outNode.id; }
+    if (outNode) { outNode.data.resultUrl = url; outNode.data.meta = meta; activeGroupId.value = null; selectedIds.value = [outNode.id]; selectedId.value = outNode.id; }
     status.value = `✔ 生成成功（${elapsed}s）`;
     message.success(`生成成功！耗时 ${elapsed}s`);
     actions.registerAsset({ url, meta, prompt });
@@ -764,7 +1086,7 @@ async function runWorkflow() {
 }
 
 // ============ 生命周期 ============
-watch([nodes, links], () => scheduleSave(), { deep: true });
+watch([nodes, links, groups], () => scheduleSave(), { deep: true });
 // 平移 / 缩放会改变节点在画布中的像素位置，需重新测量端口以刷新连线路径（否则连线会与节点断开）
 watch(() => [view.x, view.y, view.z], () => scheduleRefresh());
 
@@ -779,6 +1101,7 @@ onMounted(() => {
   stageEl.value && stageEl.value.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('keydown', onKey);
   window.addEventListener('resize', scheduleRefresh);
+  window.addEventListener('pointerdown', onWindowDown);
 });
 onBeforeUnmount(() => {
   if (saveTimer) clearTimeout(saveTimer);
@@ -786,6 +1109,7 @@ onBeforeUnmount(() => {
   if (wakeRaf) cancelAnimationFrame(wakeRaf);
   window.removeEventListener('keydown', onKey);
   window.removeEventListener('resize', scheduleRefresh);
+  window.removeEventListener('pointerdown', onWindowDown);
   if (stageEl.value) stageEl.value.removeEventListener('wheel', onWheel);
   nodes.value.forEach(n => {
     if (n.data && Array.isArray(n.data.files)) n.data.files.forEach(f => { if (f.url && f.url.startsWith('blob:')) URL.revokeObjectURL(f.url); });
@@ -822,10 +1146,12 @@ onBeforeUnmount(() => {
         </div>
         <div class="pl-tip">
           <p><b>操作</b></p>
-          <p>· 拖动或点击添加组件</p>
+          <p>· 拖动 / 点击 / 右键画布均可添加组件</p>
           <p>· 端口圆点拖线连接</p>
-          <p>· 拖空白平移 · 滚轮缩放</p>
-          <p>· 选中组件 Delete 删除</p>
+          <p>· 点击节点选中 · 左键拖动框选多个</p>
+          <p>· 多选后右键 / Ctrl+G 编组，再次 Ctrl+G 解散</p>
+          <p>· 中键拖动平移 · 滚轮缩放</p>
+          <p>· 选中后 Delete 删除（可多选）</p>
           <p>· 图片 / 视频 / 音频文件可直接拖到画布</p>
         </div>
       </aside>
@@ -836,22 +1162,47 @@ onBeforeUnmount(() => {
         class="cv-stage"
         :class="{ dropping: stageDrop }"
         :style="gridStyle"
+        @pointerdown.capture="onStageMiddleDown"
         @pointerdown="stagePointerDown"
         @dragenter="onStageDragEnter"
         @dragover="onStageDragOver"
         @dragleave="onStageDragLeave"
         @drop="onStageDrop"
+        @contextmenu.prevent="onStageContext"
       >
-        <span class="st-hint"><n-icon :size="10"><MoveOutline /></n-icon> 拖拽平移 · Ctrl+滚轮缩放</span>
+        <span class="st-hint"><n-icon :size="10"><MoveOutline /></n-icon> 左键点击选中 · 按住拖动框选 · 中键平移 · 右键快速添加</span>
 
         <div class="cv-world" :style="{ transform: 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.z + ')' }">
-          <!-- 节点 -->
+          <!-- 编组框：外框 + 内层 padded 容器（名称在 .gf-cap 中为常规流元素，下方间距由容器 padding 撑开，不再用 margin/负 top） -->
+          <div
+            v-for="g in groupFrames" :key="g.id"
+            class="cv-group-frame" :class="{ selected: activeGroup && activeGroup.id === g.id }"
+            :style="{ left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' }"
+            @pointerdown.stop="startGroupFrameDrag($event, g.id)"
+          >
+            <div class="gf-cap">
+              <span class="gf-label" :class="{ editing: editGroup.id === g.id }" title="双击重命名" @dblclick.stop="editGroupName(g)">
+                <template v-if="editGroup.id === g.id">
+                  <input
+                    class="gf-input"
+                    v-model="editGroup.name"
+                    @pointerdown.stop
+                    @blur="commitGroupName"
+                    @keydown.enter.prevent="commitGroupName"
+                    @keydown.esc.prevent="cancelGroupName"
+                  />
+                </template>
+                <template v-else>{{ g.name }}</template>
+              </span>
+            </div>
+          </div>
           <!-- 节点 -->
           <div
             v-for="n in nodes" :key="n.id"
+            :data-id="n.id"
             class="cv-node" :class="[
               'n-type-' + n.type,
-              { selected: selectedId === n.id, dragging: draggingId === n.id }
+              { selected: isSelected(n.id) && !activeGroup, dragging: draggingId === n.id }
             ]"
             :style="{ left: n.x + 'px', top: n.y + 'px', width: n.w ? n.w + 'px' : undefined, height: n.h ? n.h + 'px' : undefined }"
           >
@@ -863,7 +1214,7 @@ onBeforeUnmount(() => {
               </button>
             </header>
 
-            <div class="cv-node-body" @pointerdown.stop="selectedId = n.id">
+            <div class="cv-node-body" @pointerdown.stop="onNodeBodyDown(n)">
               <!-- 端口 -->
               <div class="nn-ports">
                 <div class="np-in-col">
@@ -926,6 +1277,59 @@ onBeforeUnmount(() => {
           />
           <path v-if="tempLink && tempLink.from" class="cv-link temp" :d="edgePath(tempLink.from, { x: tempLink.x, y: tempLink.y })" />
         </svg>
+
+        <!-- 左键框选选框（stage 像素坐标，覆盖整张画布；仅作视觉提示，不拦截事件） -->
+        <div
+          v-if="marquee.show"
+          class="cv-marquee"
+          :style="{ left: marquee.x + 'px', top: marquee.y + 'px', width: marquee.w + 'px', height: marquee.h + 'px' }"
+        ></div>
+
+        <!-- 右键组件库选择器：在点击处弹出组件列表，点选即在该处添加节点 -->
+        <div
+          v-if="ctxMenu.show"
+          class="cv-ctx"
+          :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+          @pointerdown.stop
+          @contextmenu.prevent
+          @wheel="onCtxWheel"
+        >
+          <div class="ctx-head">快捷操作</div>
+          <div class="ctx-actions">
+            <div v-if="selectedIds.length >= 2" class="ctx-item" @click="ctxDo(groupSelected)">
+              <span class="ctx-ic"><n-icon :size="13"><AlbumsOutline /></n-icon></span>
+              <div class="ctx-info">
+                <span class="ctx-name">编组（{{ selectedIds.length }} 个节点）</span>
+                <span class="ctx-desc">编为一组后整体拖拽</span>
+              </div>
+            </div>
+            <div v-if="selectedInGroup()" class="ctx-item" @click="ctxDo(ungroupSelected)">
+              <span class="ctx-ic"><n-icon :size="13"><ContractOutline /></n-icon></span>
+              <div class="ctx-info">
+                <span class="ctx-name">取消编组</span>
+                <span class="ctx-desc">解散所选节点所在编组</span>
+              </div>
+            </div>
+            <div class="ctx-item" @click="ctxDo(selectAllNodes)">
+              <span class="ctx-ic"><n-icon :size="13"><CopyOutline /></n-icon></span>
+              <div class="ctx-info">
+                <span class="ctx-name">全选（Ctrl+A）</span>
+                <span class="ctx-desc">选中画布上全部节点</span>
+              </div>
+            </div>
+          </div>
+          <div class="ctx-head ctx-head-add">添加到画布</div>
+          <div v-for="g in SERIES" :key="g.key" class="ctx-group">
+            <div class="ctx-group-title">{{ g.title }}</div>
+            <div v-for="t in g.items" :key="t" class="ctx-item" @click="ctxAddNode(t)">
+              <span class="ctx-ic"><component :is="NODE_TYPES[t].icon" /></span>
+              <div class="ctx-info">
+                <span class="ctx-name">{{ NODE_TYPES[t].label }}</span>
+                <span class="ctx-desc">{{ NODE_TYPES[t].desc }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
 
         <!-- 空画布提示 -->
         <div v-if="!nodes.length" class="cv-empty-tip">
@@ -995,8 +1399,10 @@ onBeforeUnmount(() => {
             <p><b>4</b> 点击「运行工作流」生成成片，结果落到「输出」节点</p>
           </div>
           <div class="ie-tips">
-            <p>· 拖空白画布平移 · 滚轮缩放</p>
-            <p>· 选中节点 Delete 删除</p>
+            <p>· 左键点击节点选中 · 左键拖动框选多个</p>
+            <p>· 编组后点框区域 / Ctrl+G，整组拖动，再次 Ctrl+G 解散</p>
+            <p>· 中键拖动平移 · 滚轮缩放</p>
+            <p>· 选中节点 Delete 删除（可多选）</p>
             <p>· 输出端口拖到空白断开连线</p>
             <p>· 图片 / 视频 / 音频可直接拖到画布</p>
             <p>· 工作流自动保存，参考可跨会话复原</p>
@@ -1076,13 +1482,15 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border: 1px solid var(--border-soft);
   border-radius: 14px;
-  background-color: var(--bg-deep);
+  background-color: var(--bg);
   background-image: radial-gradient(circle, color-mix(in srgb, var(--border-inner) 60%, transparent) 1px, transparent 1.5px);
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   transition: border-color .2s, box-shadow .2s;
 }
 .cv-stage.dropping {
-  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  border-color: var(--text3);
 }
 .st-hint {
   position: absolute; left: 14px; bottom: 10px; z-index: 2;
@@ -1099,6 +1507,63 @@ onBeforeUnmount(() => {
   z-index: 1;
 }
 
+/* 编组框：外框（虚线包围盒 + 集团选中/拖拽），内层 .gf-cap 以 padding 承载名称及其下方间距 */
+.cv-group-frame {
+  position: absolute;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--white) 3%, transparent);
+  cursor: default;
+  z-index: 0;
+}
+.cv-group-frame.selected {
+  border-color: var(--text4);
+  background: color-mix(in srgb, var(--text4) 9%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--white) 4%, transparent);
+}
+.cv-group-frame.selected .gf-label {
+  border-color: var(--text4);
+  color: var(--text4);
+}
+/* 名称容器：常规流元素，padding 撑出名称与组件之间的间距 */
+.gf-cap {
+  padding: 8px 0 6px 12px;
+}
+.gf-label {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 8px;
+  font-size: 10px; font-weight: 600;
+  color: var(--text3);
+  background: var(--surface3);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--black) 18%, transparent);
+  cursor: default;
+}
+/* 编辑态：把外层标签的边框/底/内边距收掉，只剩输入框那一条边框，避免双重胶囊边框 */
+.gf-label.editing {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.gf-input {
+  width: 104px;
+  padding: 1px 5px;
+  font-size: 10px; font-weight: 600;
+  line-height: 1.6;
+  color: var(--text2);
+  background: var(--surface2);
+  border: 1px solid var(--text4);
+  border-radius: 999px;
+  outline: none;
+  text-align: center;
+}
+
 /* 连线：覆盖整张画布（stage 像素坐标）的 SVG，实心细线 + 小箭头，无柔光/光晕。
    连线层（.cv-links-svg z-index 2）层级高于节点层（.cv-world z-index 1），连线绘制在卡片之上。
    pointer-events: none，不会拦截对下方卡片的拖拽/点击交互。 */
@@ -1110,11 +1575,20 @@ onBeforeUnmount(() => {
   pointer-events: none;
   z-index: 2;
 }
+/* 左键框选选框：只描边+轻底色，不拦截任何事件 */
+.cv-marquee {
+  position: absolute;
+  z-index: 25;
+  border: 1px solid var(--text3);
+  background: color-mix(in srgb, var(--white) 8%, transparent);
+  pointer-events: none;
+  border-radius: 2px;
+}
 .cv-node { z-index: 1; }
 .cv-link { fill: none; }
-.cv-link.over { stroke: color-mix(in srgb, var(--accent) 85%, transparent); stroke-width: 2; }
+.cv-link.over { stroke: var(--text3); stroke-width: 2; }
 .cv-link.temp {
-  stroke: var(--accent); stroke-width: 2;
+  stroke: var(--text4); stroke-width: 2;
   stroke-dasharray: 6 5;
 }
 .cv-links-svg.running .cv-link.over {
@@ -1132,13 +1606,51 @@ onBeforeUnmount(() => {
 .et-title { font-size: 14px; font-weight: 600; color: var(--text3); }
 .et-sub { font-size: 12px; color: var(--text5); }
 
+/* ================= 右键组件库选择器 ================= */
+.cv-ctx {
+  position: absolute; z-index: 40;
+  width: 200px; max-height: 320px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 6px;
+  background: var(--surface3);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 14px 34px var(--shadow-deep);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+.ctx-head {
+  padding: 2px 6px 7px;
+  font-size: 11px; font-weight: 700; color: var(--text3);
+  border-bottom: 1px solid var(--border-inner);
+}
+.ctx-head-add { margin-top: 5px; }
+.ctx-actions { display: flex; flex-direction: column; gap: 2px; }
+.ctx-actions + .ctx-head-add { padding-top: 7px; border-top: 1px solid var(--border-inner); }
+.ctx-group { display: flex; flex-direction: column; gap: 2px; }
+.ctx-group + .ctx-group { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border-inner); }
+.ctx-group-title { padding: 0 6px 2px; font-size: 9.5px; font-weight: 600; letter-spacing: .4px; color: var(--text5); }
+.ctx-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 7px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background .15s;
+}
+.ctx-item:hover { background: var(--surface-hover); }
+.ctx-ic { flex: none; display: flex; color: var(--text4); font-size: 13px; transition: color .15s; }
+.ctx-item:hover .ctx-ic { color: var(--accent); }
+.ctx-info { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.ctx-name { font-size: 11.5px; font-weight: 600; color: var(--text2); }
+.ctx-desc { font-size: 9px; color: var(--text5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* ================= 节点 ================= */
 .cv-node {
   position: absolute;
   width: 216px;
   display: flex; flex-direction: column;
   border-radius: 12px;
-  background: var(--surface2);
+  background: var(--surface1);
   border: 1px solid var(--border-soft);
   box-shadow: 0 4px 14px color-mix(in srgb, var(--black) 30%, transparent);
   user-select: none;
@@ -1147,8 +1659,9 @@ onBeforeUnmount(() => {
 .cv-node:hover { border-color: var(--border); }
 .cv-node.selected {
   z-index: 3;
-  border-color: color-mix(in srgb, var(--accent) 75%, var(--border));
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--black) 38%, transparent);
+  border-color: var(--text4);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--white) 4%, transparent),
+              0 6px 18px color-mix(in srgb, var(--black) 40%, transparent);
 }
 .cv-node.dragging {
   z-index: 20;
@@ -1167,9 +1680,9 @@ onBeforeUnmount(() => {
 .nh-live {
   flex: none;
   display: inline-flex; align-items: center; gap: 5px;
-  font-size: 10px; font-weight: 600; color: var(--accent);
+  font-size: 10px; font-weight: 600; color: var(--text3);
 }
-.l-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: lBlink 1s ease-in-out infinite; }
+.l-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text3); animation: lBlink 1s ease-in-out infinite; }
 @keyframes lBlink { 50% { opacity: .25; } }
 .nh-del {
   flex: none; width: 20px; height: 20px;
@@ -1194,8 +1707,8 @@ onBeforeUnmount(() => {
   transition: opacity .15s, color .15s, background .15s;
 }
 .nh-resize:hover {
-  opacity: 1; color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  opacity: 1; color: var(--text3);
+  background: color-mix(in srgb, var(--white) 10%, transparent);
 }
 .nh-re-ic { width: 15px; height: 15px; display: block; }
 
@@ -1222,14 +1735,14 @@ onBeforeUnmount(() => {
   flex: none;
   transition: border-color .12s, background .12s, transform .12s, box-shadow .12s;
 }
-.nn-port:hover { border-color: var(--accent); transform: scale(1.25); }
+.nn-port:hover { border-color: var(--text4); transform: scale(1.25); }
 .nn-port.on {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--text4);
+  background: var(--bg-deep);
 }
 .nn-port.hot {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--text3);
+  background: var(--text3);
   transform: scale(1.5);
 }
 .nn-port-label { font-size: 11px; color: var(--text4); padding: 0 7px; }
@@ -1302,7 +1815,8 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: background .15s, color .15s, border-color .15s;
 }
-.it-ic:hover { background: var(--surface-hover); color: var(--text1); border-color: var(--border-soft); }
+.it-ic:hover:not(:disabled) { background: var(--surface-hover); color: var(--text1); border-color: var(--border-soft); }
+.it-ic:disabled { opacity: .38; cursor: default; }
 /* 主操作按钮：与全站一致——深灰实底 + accent 点缀（同模板生成按钮的克制语言），默认不抢眼，hover 才亮起强调色 */
 .it-run {
   margin-left: auto;
