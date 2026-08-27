@@ -34,6 +34,3 @@ package-lock.json
 agent/*
 
 pnpm-lock.yaml
-
-# 第三方克隆仓库（Depth-Anything-3，独立 git 仓库，不纳入本工程）
-server/DA3/Depth-Anything-3/
