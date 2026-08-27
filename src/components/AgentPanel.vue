@@ -529,8 +529,11 @@ defineExpose({ running, sendTurn });
               <div class="depth-tip">「按方案引导生成」：把深度视频加入参考后，立即用智能体本轮优化好的提示词生成（mode 自动判定为 video / mixed，深度视频即为引导参考）。若想补充说明，点「仅加入参考」，稍后在输入框继续对话。</div>
             </div>
 
-            <!-- 生成结果视频：100px 高的小预览，点击放大查看/播放 -->
-            <div
+              <!-- 生成失败（参考缺失 / 请求错误等）：可见化的可行动提示，不再只是被忽略的 toast -->
+              <div v-if="t.error" class="gen-error">⚠️ {{ t.error }}</div>
+
+              <!-- 生成结果视频：100px 高的小预览，点击放大查看/播放 -->
+              <div
               v-if="t.video"
               class="gen-item"
               :class="{ active: state.resultVideoUrl === t.video.url }"
@@ -789,6 +792,13 @@ defineExpose({ running, sendTurn });
   pointer-events: none;
 }
 .gen-meta { font-size: 11px; color: var(--text4); margin-top: 6px; word-break: break-all; }
+/* 生成失败提示（参考缺失 / 请求错误等）：与结果卡片同级的可见化错误 */
+.gen-error {
+  margin-top: 10px; padding: 8px 12px; border-radius: 8px; width: 100%;
+  font-size: 12px; line-height: 1.6; color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface3));
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border-soft));
+}
 .video-modal {
   position: fixed; inset: 0; z-index: 1000;
   background: color-mix(in srgb, var(--black) 82%, transparent); display: flex; align-items: center; justify-content: center;

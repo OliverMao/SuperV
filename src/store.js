@@ -171,6 +171,45 @@ function revokeRefUrl(r) {   // 仅撤销本地 blob URL；后端缓存地址 /a
     try { URL.revokeObjectURL(r.url); } catch (_) {}
   }
 }
+
+// Agent 工作集兜底补全：把「对话历史里已附带的参考（带后端缓存 id）」合并回 state.refs（按 id 去重），
+// 让智能体从过往语境选定的参考（典型如“照刚才那张图继续生成 / 生成视频呀”）真正能参与本轮生成。
+// 只补带 id 的（后端缓存可复用）；无 id 的占位参考不补。
+// opts.refSelection（数组）时只补被点名的参考名，保持参考使用策略的语义；默认（all/无）补全部历史参考。
+// 返回是否发生了补全。
+function augmentRefsFromHistory(opts = {}) {
+  if (!(state.agentActive || opts.anchor)) return false;
+  const requested = Array.isArray(opts.refSelection)
+    ? new Set(opts.refSelection.map(s => String(s || '').trim()).filter(Boolean))
+    : null;
+  const have = new Set(state.refs.map(r => r.id).filter(Boolean));
+  let changed = false;
+  for (const t of state.agentTurns) {
+    if (!t || t.role !== 'user') continue;
+    for (const r of (t.refs || [])) {
+      if (!r || !r.id || have.has(r.id)) continue;
+      if (requested && !requested.has(String(r.name))) continue;
+      state.refs.push({
+        file: null,
+        name: r.name || '参考',
+        url: '/api/refs/' + r.id,
+        kind: (r.kind === 'audio' || r.kind === 'video') ? r.kind : 'image',
+        id: r.id,
+        restored: true
+      });
+      have.add(r.id);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// 生成失败的可见化：把失败原因写到对应智能体轮次上（AgentPanel 在线程里展示），
+// 让“智能体出了方案但没出视频”不再只是被忽略的一条 toast，而是可回看的可行动提示。
+// 不落库（cloneTurn 不带走 error，属临时 UI 反馈），刷新后自然消失。
+function markTurnError(anchor, text) {
+  if (anchor && anchor.role === 'assistant' && text) anchor.error = String(text);
+}
 function cloneTurn(t) {
   return {
     role: t.role,
@@ -459,6 +498,9 @@ export const actions = {
       file: null, name: r.name, url: r.id ? '/api/refs/' + r.id : null,
       kind: r.kind, id: r.id || '', restored: true
     }));
+    // 参考工作集兜底：对话轮次里附带过的参考（带缓存 id）一并恢复，
+    // 修复“刷新/重开后 c.refs 为空，智能体从历史记住参考但前端无参考可用 → 续聊总是不出视频”的问题
+    augmentRefsFromHistory({ anchor: true });
     state.prompt = c.prompt || '';
     // 恢复对话：若上次生成任务尚未完成，取其恢复凭证（生成中刷新后可继续等待/取回结果）
     state.videoTaskId = c.videoTaskId || '';
@@ -908,11 +950,20 @@ export const actions = {
   // promptOverride 可选：agent 自动生成时直接携带优化后的提示词；anchor 为生成结果的挂载点（智能体消息）
   // skipConfirm：已从聊天里确认过，直接生成（避开二次确认）
   async generate(promptOverride, anchor, skipConfirm, opts = {}) {
-    if (state.generating) return;
+    if (state.generating) {
+      // 已有生成在途：本轮不再排队，把原因写进线程，避免“发了但没反应”的静默丢失
+      markTurnError(anchor, '已有视频正在生成中，请等它结束后再发起下一轮生成');
+      message.info('正在生成中，请稍候再发起新一轮');
+      return;
+    }
     const prompt = String(promptOverride != null ? promptOverride : state.prompt).trim();
     if (!prompt) { message.error('请输入 Prompt'); return; }
 
     // ---- 参考组装：默认用全部已上传参考；智能体可指定子集（refSelection）或串联上一步生成的成片（useGenerated）----
+    // Agent 工作集兜底：智能体从对话历史语境选定的参考（如“照刚才那张图继续生成”），
+    // 若当前输入区参考缺失（页面刷新/参考被清空等），自动从历史轮次的参考快照（带缓存 id）补回，
+    // 修复“智能体按 image/mixed/video 出了方案，却因无参考而始终不出视频、只弹个提示”的问题。
+    if (state.agentActive || anchor) augmentRefsFromHistory(opts);
     const selNames = Array.isArray(opts.refSelection)
       ? opts.refSelection.map(s => String(s || '').trim()).filter(Boolean)
       : null;
@@ -928,7 +979,12 @@ export const actions = {
     for (const r of selectedRefs) validateKinds.push(r.kind || 'other');
     if (useGeneratedRef) validateKinds.push('video');
     const refErr = actions.validateRefs(validateKinds);
-    if (refErr) { message.error(refErr); return; }
+    if (refErr) {
+      // 失败不能只靠一条会被忽略的 toast：在对话线程里给出可行动的提示，避免“只有对话、没有视频”
+      markTurnError(anchor, `未能生成：${refErr}${state.agentActive ? '（把需要的参考重新上传到输入区，再发一次“生成”即可）' : ''}`);
+      message.error(refErr);
+      return;
+    }
 
     // 高质量档（步数 > 5，如「验证」25 步、「发布」50 步）需确认后再生成：
     // 不用弹窗，把确认写进聊天线程（前端显示，不落库），点「确认生成」才真正调用
@@ -943,7 +999,9 @@ export const actions = {
     await uploadRefFiles(selectedRefs);
     const expired = selectedRefs.filter(r => !r.id);   // 复原的老占位（无 id）或上传失败
     if (expired.length) {
-      message.warning(`有 ${expired.length} 个参考文件未可用，请重新上传后再生成（${expired.map(r => r.name).join('、')}）`);
+      const msg = `有 ${expired.length} 个参考文件未可用，请重新上传后再生成（${expired.map(r => r.name).join('、')}）`;
+      markTurnError(anchor, '未能生成：' + msg);
+      message.warning(msg);
       return;
     }
     // 串联的上一步生成成片参考已缓存在服务端（内容哈希 id），无需上传；若已过期服务端会返回「参考文件缓存已失效」
@@ -1086,6 +1144,7 @@ export const actions = {
         state.videoAnchorIndex = -1;
         actions.persistConversation();
       }
+      markTurnError(anchor, `视频生成失败：${err.message}`);
       message.error(`请求失败: ${err.message}`);
     } finally {
       clearInterval(ticker);
