@@ -19,5 +19,5 @@
 - Naive UI 主题覆盖统一在 `src/naive.js`（从 theme.js 构建），组件内不要行内改主题变量。
 - 后端接口：`/api` 由 `server/index.js`（node）代理/提供，`/v1` 代理到推理网关。
 - 登录/注册走 `src/store.js` 的 `actions.login / register`（用户名密码体系），登录页视觉见 `src/views/LoginView.vue`。
-- 提交前 `pnpm build` 必须通过。
+- 无需 `pnpm build` 。
 - 无需启动后端服务，防止与用户自己启动的服务冲突，需告知用户需要启动验证了

@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import { state, actions, getters } from '../store.js';
+import VideoThumb from './VideoThumb.vue';
 
 // 与主输入区一致：已随消息发进对话线程/气泡的参考（气泡里可见）不再重复展示在参考条里
 const visibleRefs = computed(() => getters.unsentRefs());
@@ -30,7 +31,7 @@ function refIndex(vi) {
       <span class="badge">{{ i + 1 }}</span>
       <button type="button" class="rm" @click="actions.removeRef(refIndex(i))" title="移除">×</button>
       <img v-if="ref.kind === 'image' && ref.url" :src="ref.url" alt="" />
-      <video v-else-if="ref.kind === 'video' && ref.url" :src="ref.url" muted preload="metadata"></video>
+      <VideoThumb v-else-if="ref.kind === 'video' && ref.url" :url="ref.url" />
       <div v-else-if="ref.kind === 'audio' && ref.url" class="audio-thumb">🎵</div>
       <div v-else class="ph-thumb" :title="ref.restored ? ref.name + '（缓存失效，需重新上传）' : ref.name">{{ ref.name }}</div>
     </div>

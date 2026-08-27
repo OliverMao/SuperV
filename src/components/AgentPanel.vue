@@ -449,7 +449,7 @@ defineExpose({ running, sendTurn });
               @click="openRef(r)"
             >
               <img v-if="r.kind === 'image' && refUrl(r)" :src="refUrl(r)" alt="" />
-              <video v-else-if="r.kind === 'video' && refUrl(r)" :src="refUrl(r)" muted preload="metadata"></video>
+              <VideoThumb v-else-if="r.kind === 'video' && refUrl(r)" :url="refUrl(r)" />
               <div v-else-if="r.kind === 'audio'" class="uref-icon">🎵</div>
               <div v-else class="uref-icon">{{ kindLabel(r.kind) }}</div>
               <span class="uref-badge">{{ kindLabel(r.kind) }}</span>

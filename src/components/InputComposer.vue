@@ -12,6 +12,7 @@ import {
 } from '@vicons/ionicons5';
 import { state, actions, getters } from '../store.js';
 import { ASPECTS, MODES } from '../config.js';
+import VideoThumb from './VideoThumb.vue';
 
 const emit = defineEmits(['send']);
 const fileInput = ref(null);
@@ -190,7 +191,7 @@ function sendHandler() {
               :class="['pile-c' + i, { 'pile-ph': !r.url }]"
             >
               <img v-if="r.kind === 'image' && r.url" :src="r.url" alt="" />
-              <video v-else-if="r.kind === 'video' && r.url" :src="r.url" muted preload="metadata"></video>
+              <VideoThumb v-else-if="r.kind === 'video' && r.url" :url="r.url" />
               <span v-else class="pile-ico">{{ r.kind === 'audio' ? '🎵' : '🎬' }}</span>
             </div>
             <!-- 仅 1 个待发送参考时不展开扇形，卡片右上角直接给 × 便于移除 -->
@@ -214,7 +215,7 @@ function sendHandler() {
             @mouseleave="fanHover = -1"
           >
             <img v-if="r.kind === 'image' && r.url" :src="r.url" alt="" />
-            <video v-else-if="r.kind === 'video' && r.url" :src="r.url" muted preload="metadata"></video>
+            <VideoThumb v-else-if="r.kind === 'video' && r.url" :url="r.url" />
             <span v-else class="fan-ico">{{ r.kind === 'audio' ? '🎵' : r.kind === 'video' ? '🎬' : '🖼' }}</span>
             <button class="fan-rm" title="移除参考" @click.stop="actions.removeRef(refIndex(i))">×</button>
           </div>
