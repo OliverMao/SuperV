@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, h, inject, watch, onBeforeUnmount } from 'vue';
+import { ref, computed, h, inject, watch, onBeforeUnmount, nextTick } from 'vue';
 import {
-  NButton, NIcon, NInput, NDropdown, NTag, NDrawer, NDrawerContent
+  NButton, NIcon, NInput, NDropdown, NTag, NPopover, NDrawer, NDrawerContent
 } from 'naive-ui';
 import {
   AddOutline, MicOutline, ArrowUpOutline, SparklesOutline,
@@ -13,7 +13,9 @@ import AgentPanel from '../../src/components/AgentPanel.vue';
 import RefStrip from '../../src/components/RefStrip.vue';
 
 const fileInput = ref(null);
+const agentPanelRef = ref(null);
 const drawer = ref(false);
+const refPopShow = ref(false);   // 「参考 N」弹层：上传新参考后默认展开，方便立即确认/移除
 
 // 顶栏（mobile/Shell.vue）的「历史」按钮：通过 provide 的 bus 触发本页抽屉
 const histBus = inject('m-hist-bus', ref(false));
@@ -23,6 +25,8 @@ watch(histBus, (v) => { if (v) drawer.value = true; });
 const sessionOn = computed(() => state.agentActive || state.sessionOpen || state.agentTurns.length > 0 || state.history.length > 0);
 // 已开始的对话锁定模式：不能中途切换
 const conversationStarted = computed(() => state.agentTurns.length > 0 || state.history.length > 0);
+// 待发送参考（已发送进对话的气泡里可见，不再计入输入区徽标）
+const pendingRefs = computed(() => getters.unsentRefs());
 
 // 智能体 / 手动模式下拉
 const agentModeOptions = [
@@ -86,10 +90,22 @@ function withCheck(option, isActive) {
   ]);
 }
 
-// 发送：Agent → 展开智能体对话（面板自动以当前输入开始首轮）；
+// 发送：Agent → 常驻输入条交给智能体（首轮由面板挂载自动消费输入，此后作为新的一轮续聊）；
 // Manual → 直接生成（生成后弹起统一对话面板）
 function onSend() {
   if (state.agentMode === 'agent') {
+    if (agentPanelRef.value) {
+      // 对话面板已展开：把常驻输入的当前内容作为新一轮发给智能体（能继续附加参考）
+      if (!agentPanelRef.value.running) {
+        state.agentActive = true;
+        const v = state.prompt.trim();
+        state.prompt = '';
+        agentPanelRef.value.sendTurn(v);   // 空内容但本轮新增了参考 → 仅登记参考
+      }
+      return;
+    }
+    // 首次发送：展开对话面板，AgentPanel 挂载后自动消费当前输入/参考开始首轮
+    if (!state.prompt.trim() && !state.refs.length) return;   // 空输入、无参考：不展开空面板
     state.agentActive = true;
     return;
   }
@@ -97,8 +113,13 @@ function onSend() {
 }
 
 function onFileChange(e) {
+  const before = state.refs.length;
   actions.addFiles(e.target.files);
   e.target.value = '';
+  // 确实新增了参考（非全被过滤）→ 自动展开「参考 N」管理弹层
+  if (state.refs.length > before) {
+    nextTick(() => { refPopShow.value = true; });
+  }
 }
 
 // 历史抽屉：删除 / 清空 / 打开 / 相对时间
@@ -132,7 +153,7 @@ onBeforeUnmount(() => { drawer.value = false; });
     <div class="ch-body" :class="{ session: sessionOn }">
       <template v-if="sessionOn">
         <div class="agent-slot">
-          <AgentPanel />
+          <AgentPanel ref="agentPanelRef" />
         </div>
       </template>
       <template v-else>
@@ -143,9 +164,10 @@ onBeforeUnmount(() => { drawer.value = false; });
       </template>
     </div>
 
-    <!-- 底部：参考条 + 输入条 + 配置栏（智能体对话展开时用面板自己的输入框继续） -->
-    <div v-if="!state.agentActive" class="ch-foot">
-      <RefStrip />
+    <!-- 底部：常驻输入条 + 配置栏。上传的参考在对话未开始（还没发送信息）时直接显示在输入区上方，
+         对话开始后参考转「参考池」，收进下方「参考 N」弹层管理 -->
+    <div class="ch-foot">
+      <RefStrip v-if="!conversationStarted" />
 
       <div class="input-bar" :class="{ dragover: state.dragOver }">
         <n-button quaternary circle size="small" class="ib-btn" title="添加参考" @click="fileInput && fileInput.click()">
@@ -163,7 +185,7 @@ onBeforeUnmount(() => { drawer.value = false; });
         <n-button quaternary circle size="small" class="ib-btn" title="语音输入" @click="actions.toast('语音输入暂未支持')">
           <n-icon :size="18" color="var(--text4)"><MicOutline /></n-icon>
         </n-button>
-        <n-button circle type="primary" size="small" class="send-btn" :disabled="state.generating" title="生成" @click="onSend">
+        <n-button circle type="primary" size="small" class="send-btn" :disabled="state.generating || state.agentRunning" :title="state.agentMode === 'agent' ? '交给智能体' : '生成'" @click="onSend">
           <span v-if="state.generating" class="btn-spinner"></span>
           <n-icon v-else :size="18" color="var(--text4)"><ArrowUpOutline /></n-icon>
         </n-button>
@@ -199,7 +221,21 @@ onBeforeUnmount(() => { drawer.value = false; });
           </n-button>
         </n-dropdown>
 
-        <n-tag v-if="getters.hasRefs()" size="tiny" round :bordered="false" type="info" class="tool-refs">参考 {{ state.refs.length }}</n-tag>
+        <n-popover
+          v-if="pendingRefs.length"
+          v-model:show="refPopShow"
+          trigger="click"
+          placement="top-end"
+          :width="340"
+        >
+          <template #trigger>
+            <n-tag size="tiny" round :bordered="false" type="info" class="tool-refs">参考 {{ pendingRefs.length }}</n-tag>
+          </template>
+          <div class="refs-pop">
+            <RefStrip />
+            <div class="refs-pop-tip">参考池：智能体按意图判断实际使用哪些；点 × 可移除。</div>
+          </div>
+        </n-popover>
       </div>
 
       <!-- 手动模式高质量生成确认 -->
@@ -311,6 +347,14 @@ onBeforeUnmount(() => { drawer.value = false; });
 .tool-btn :deep(.n-button__content) { gap: 4px; }
 .tool-val { font-size: 11.5px; color: var(--text4); font-weight: 600; }
 .tool-refs { margin-left: auto; }
+
+/* 参考池管理弹层 */
+.refs-pop { max-height: 50vh; overflow-y: auto; }
+.refs-pop :deep(.ref-strip) { width: 100%; padding: 0 0 6px; }
+.refs-pop-tip {
+  font-size: 10.5px; color: var(--text6); line-height: 1.6;
+  margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border-inner);
+}
 
 .manual-confirm {
   display: flex; align-items: center; gap: 8px;

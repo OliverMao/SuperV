@@ -153,7 +153,8 @@ async function uploadRefFiles(refs) {
         headers: {
           'content-type': r.file.type || 'application/octet-stream',
           'x-file-name': encodeURIComponent(r.name || 'ref'),
-          'x-file-kind': r.kind || 'image'
+          'x-file-kind': r.kind || 'image',
+          'x-session': state.convId || ''          // 会话：OSS 对象键按 kagent/session-<sid>/ref 分目录
         },
         body: r.file
       });
@@ -176,7 +177,7 @@ function cloneTurn(t) {
     content: t.content || '',
     thinking: t.thinking || '',
     result: t.result ? { mode: t.result.mode, prompt: t.result.prompt, questions: (t.result.questions || []).slice(), notes: t.result.notes || '', configChanges: Object.assign({}, (t.result.configChanges || {})), applied: !!t.result.applied, depth: !!t.result.depth } : null,
-    video: t.video ? { url: t.video.url || '', meta: t.video.meta || '' } : null,   // 生成结果挂在对应智能体消息上
+    video: t.video ? { url: t.video.url || '', meta: t.video.meta || '', refId: t.video.refId || '' } : null,   // 生成结果挂在对应智能体消息上
     refs: (t.refs || []).map(r => ({ id: r.id || '', name: r.name || '', kind: r.kind || '', url: r.url || '' }))   // 用户消息附带的参考快照
   };
 }
@@ -205,10 +206,14 @@ export const state = reactive({
   flowShift: 12,
   audioFlowShift: 3.0,
   generating: false,
+  agentRunning: false,             // 智能体正在分析中（用于底部常驻输入条禁用发送，与 generate 分开）
   pendingConfirm: null,      // 高质量生成的聊天内确认 { prompt, anchor }（前端显示，不落库）
   progressText: '',          // 生成中（SSE heartbeat）实时进度文案
   videoTaskId: '',           // 当前对话正在进行的生成任务 id（服务端登记；生成中刷新后可恢复/查询）
   videoAnchorIndex: -1,      // 任务对应的智能体消息下标（恢复完成后把视频挂回那条消息）
+  // 链式创作：最近一支生成成片已登记为可复用参考（服务端缓存 id），供智能体决定「使用生成视频作为参考」时复用
+  lastGenRefId: '',
+  lastGenPrompt: '',
   // ---- 深度视频（DA3 工具接口：参考视频 → DA3 深度处理，输出原始视频（帧率保持一致），可作引导参考）----
   depthTask: null,           // { taskId, jobId, status: queued|running|done|error, progress, message, error, results }
   depthGenerating: false,    // 深度视频任务是否进行中
@@ -237,6 +242,16 @@ export const getters = {
   modeConfig: () => MODES[state.mode] || MODES.t2va,
   allowsRefs: () => getters.modeConfig().kinds.length > 0,
   hasRefs: () => state.refs.length > 0,
+  // 尚未发送的参考：已随消息发进对话线程/气泡（含 id 快照）的参考不再体现在输入区，
+  // 但要继续保留在工作集中供智能体使用（Agent 自行按 id 调取）；气泡里可回看。
+  unsentRefs: () => {
+    const sent = new Set();
+    for (const t of state.agentTurns) {
+      if (t.role !== 'user') continue;
+      for (const r of (t.refs || [])) if (r.id) sent.add(r.id);
+    }
+    return state.refs.filter(r => !sent.has(r.id));
+  },
   modeLabel: () => `${getters.modeConfig().dit} ${getters.modeConfig().label}`,
   modeOptions: () => MODE_ORDER.map(k => ({ value: k, ...MODES[k] })),
   resolutionOptions: () => Object.keys(RESOLUTIONS).map(k => ({ value: k, label: k })),
@@ -295,6 +310,9 @@ export const actions = {
     state.history = [];
     state.prompt = '';
     state.pendingConfirm = null;
+    state.agentRunning = false;
+    state.lastGenRefId = '';
+    state.lastGenPrompt = '';
     state.resultVideoUrl = '';
     state.currentMeta = '';
     state.view = 'create';
@@ -327,6 +345,9 @@ export const actions = {
     state.agentActive = false;
     state.sessionOpen = false;
     state.pendingConfirm = null;
+    state.agentRunning = false;
+    state.lastGenRefId = '';
+    state.lastGenPrompt = '';
     state.refs.forEach(revokeRefUrl);
     state.refs = [];
     state.modeAuto = true;               // 新对话回到「自动判定」，下轮参考变化重新自动匹配
@@ -375,7 +396,9 @@ export const actions = {
     c.params = snapshotParams();
     c.refs = snapshotRefs();
     c.turns = state.agentTurns.map(cloneTurn);
-    c.results = state.history.map(h => ({ url: h.url, label: h.label, meta: h.meta }));
+    c.results = state.history.map(h => ({ url: h.url, label: h.label, meta: h.meta, poster: h.poster || '', refId: h.refId || '', prompt: h.prompt || '' }));
+    c.lastGenRefId = state.lastGenRefId || '';
+    c.lastGenPrompt = state.lastGenPrompt || '';
     c.videoTaskId = state.videoTaskId || '';
     c.videoAnchorIndex = Number.isInteger(state.videoAnchorIndex) ? state.videoAnchorIndex : -1;
     c.updatedAt = Date.now();
@@ -449,7 +472,11 @@ export const actions = {
     state.agentSessionId = (c.id || '') + '_a';
     state.convId = c.id;
     rememberActiveConv(c.id);
-    state.history = (c.results || []).map(h => ({ url: h.url, label: h.label, meta: h.meta, poster: h.poster || '' }));
+    state.history = (c.results || []).map(h => ({ url: h.url, label: h.label, meta: h.meta, poster: h.poster || '', refId: h.refId || '', prompt: h.prompt || '' }));
+    // 链式创作现场：最近一支生成成片的可复用参考（与结果同源，刷新后可继续被智能体用作参考）
+    const lastGenItem = state.history.find(h => h.refId) || state.history[0] || null;
+    state.lastGenRefId = (lastGenItem && lastGenItem.refId) || '';
+    state.lastGenPrompt = (lastGenItem && lastGenItem.prompt) || (c.lastGenPrompt || '');
     const p = c.params || {};
     if (p.resolution) state.resolution = p.resolution;
     if (p.aspectRatio) state.aspectRatio = p.aspectRatio;
@@ -493,6 +520,9 @@ export const actions = {
       state.history = [];
       state.prompt = '';
       state.pendingConfirm = null;
+      state.agentRunning = false;
+      state.lastGenRefId = '';
+      state.lastGenPrompt = '';
       state.resultVideoUrl = '';
       state.currentMeta = '';
     }
@@ -509,6 +539,9 @@ export const actions = {
     state.history = [];
     state.prompt = '';
     state.pendingConfirm = null;
+    state.agentRunning = false;
+    state.lastGenRefId = '';
+    state.lastGenPrompt = '';
     state.resultVideoUrl = '';
     state.currentMeta = '';
     submitClear();
@@ -597,34 +630,53 @@ export const actions = {
     if (dropped) message.warning(`已忽略 ${dropped} 个不支持的文件`);
     if (overflow) message.warning(`${LIMIT_LABEL[overflowKind] || overflowKind}参考最多 ${REF_LIMITS[overflowKind]} 个，超出部分已忽略`);
     actions.syncMode();
+    // 上传即持久化：素材一加入输入区就上传到后端缓存拿稳定 id 并落盘当前会话，
+    // 输入阶段（尚未发送）刷新后也能按 id 复原展示图像，而不是只剩占位。
+    if (state.refs.length) {
+      actions.ensureConversation();        // 建会话并记为“最近活跃”，刷新可自动复原现场
+      actions.uploadRefs()
+        .then(() => actions.persistConversation())
+        .catch(() => {});
+    }
   },
   removeRef(i) {
     const r = state.refs[i];
-    if (r) { revokeRefUrl(r); state.refs.splice(i, 1); }
-    actions.syncMode();
+    if (r) {
+      revokeRefUrl(r);
+      state.refs.splice(i, 1);
+      actions.syncMode();
+      actions.persistConversation();       // 移除也落盘，避免刷新后残留
+    }
   },
   clearRefs() {
     state.refs.forEach(revokeRefUrl);
     state.refs = [];
     actions.syncMode();
+    if (state.convId) actions.persistConversation();
   },
   // 把尚未上传后端缓存的参考文件传上去拿稳定 id（幂等：已有 id 跳过）。
   // 智能体发送消息前调用：id 随用户气泡快照落盘，刷新/重开后气泡里的参考仍能展示、追溯。
   async uploadRefs() {
     await uploadRefFiles(state.refs);
   },
-  validateRefs() {
-    const imgs = state.refs.filter(r => r.kind === 'image').length;
-    const auds = state.refs.filter(r => r.kind === 'audio').length;
-    const vids = state.refs.filter(r => r.kind === 'video').length;
+  // 校验参考是否满足当前生成模式要求。overrideKinds 可选：智能体链式创作时传入「实际参与本轮的参考类型数组」
+  // （含串联的上一步生成视频 kind=video），否则按当前所有已上传参考校验（Manual 行为）。
+  validateRefs(overrideKinds) {
+    const refsList = Array.isArray(overrideKinds)
+      ? overrideKinds.map(k => ({ kind: k }))
+      : state.refs;
+    const imgs = refsList.filter(r => r.kind === 'image').length;
+    const auds = refsList.filter(r => r.kind === 'audio').length;
+    const vids = refsList.filter(r => r.kind === 'video').length;
+    const total = refsList.length;
     switch (state.mode) {
-      case 't2va':        return state.refs.length ? '单文本模式不支持参考，请先清空' : null;
-      case 'first_frame': return state.refs.length !== 1 ? '首图模式需要恰好 1 张图' : null;
-      case 'first_last':  return state.refs.length !== 2 ? '首尾尾图模式需要恰好 2 张图（首帧 + 尾帧）' : null;
+      case 't2va':        return total ? '单文本模式不支持参考，请先清空' : null;
+      case 'first_frame': return total !== 1 ? '首图模式需要恰好 1 张图' : null;
+      case 'first_last':  return total !== 2 ? '首尾尾图模式需要恰好 2 张图（首帧 + 尾帧）' : null;
       case 'image':       return !imgs ? '图像模式需要至少 1 张图' : null;
       case 'image_audio': return (!imgs || !auds) ? '图像+音频模式需要至少 1 张图 和 1 段音频' : null;
       case 'video':       return !vids ? '视频模式需要至少 1 段参考视频' : null;
-      case 'mixed':       return !state.refs.length ? '混合模式需要至少 1 个参考' : null;
+      case 'mixed':       return !total ? '混合模式需要至少 1 个参考' : null;
       default:            return null;
     }
   },
@@ -634,13 +686,14 @@ export const actions = {
     state.resultVideoUrl = url;
     state.currentMeta = meta || '';
   },
-  addToHistory(url, meta, anchor, poster) {
-    state.history.unshift({ url, label: getters.modeLabel(), meta, poster: poster || '' });
+  addToHistory(url, meta, anchor, poster, refId) {
+    const rid = refId || state.lastGenRefId || '';
+    state.history.unshift({ url, label: getters.modeLabel(), meta, poster: poster || '', refId: rid, prompt: state.lastGenPrompt || '' });
     if (state.history.length > 30) state.history.pop();
     // 生成结果作为智能体的这条回答的一部分挂在线程里（按时间顺序显示，不再堆在底部）
     if (anchor && anchor.role === 'assistant') {
-      if (!anchor.video) anchor.video = { url, meta };
-      else state.agentTurns.push({ role: 'assistant', content: '', thinking: '', video: { url, meta } });  // 同一结果重复生成 → 另起一条
+      if (!anchor.video) anchor.video = { url, meta, refId: rid };
+      else state.agentTurns.push({ role: 'assistant', content: '', thinking: '', video: { url, meta, refId: rid } });  // 同一结果重复生成 → 另起一条
       if (anchor.result) anchor.result.applied = true;
     } else {
       const lastTurn = state.agentTurns[state.agentTurns.length - 1];
@@ -664,7 +717,7 @@ export const actions = {
           prompt: opts.prompt || state.prompt || '',
           meta: opts.meta || state.currentMeta || '',
           config: snapshotParams(),
-          refs: snapshotRefs(),
+          refs: opts.refs || snapshotRefs(),
           conversationId: (c && c.id) || '',
           conversationTitle: (c && c.title) || ''
         })
@@ -685,11 +738,11 @@ export const actions = {
     actions.persistConversation();
   },
 
-  // 聊天内确认高质量生成：ok=true 才真正调用生成；false 取消并清掉
+  // 聊天内确认高质量生成：ok=true 才真正调用生成；false 取消并清掉（保留智能体给的参考选择参数）
   confirmGenerate(ok) {
     const p = state.pendingConfirm;
     state.pendingConfirm = null;
-    if (ok && p) actions.generate(p.prompt, p.anchor, true);
+    if (ok && p) actions.generate(p.prompt, p.anchor, true, p.opts || {});
   },
 
   // ---- 深度视频（DA3 工具接口，与视频生成同构）----
@@ -698,6 +751,7 @@ export const actions = {
   // 作为后续「引导生成」的参考（此后智能体会把它视为 video 参考参与模式判定）。
   async depthGenerate() {
     if (state.depthGenerating) return;
+    actions.ensureConversation();   // 会话存在，深度产物 OSS 才能按会话分目录
     const vids = state.refs.filter(r => r.kind === 'video' && r.id);
     if (!vids.length) { message.warning('请先上传参考视频，再生成深度视频'); return; }
     const refId = vids[0].id;
@@ -706,7 +760,7 @@ export const actions = {
     state.depthReady = null;
     let taskId = '';
     try {
-      const body = { ref_id: refId };
+      const body = { ref_id: refId, session: state.convId || '' };   // session：深度产物按会话分目录
       const resp = await fetch('/api/depth/generate', {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
       });
@@ -823,8 +877,11 @@ export const actions = {
         if (anchorIndex >= 0 && state.agentTurns[anchorIndex] && state.agentTurns[anchorIndex].role === 'assistant') anchor = state.agentTurns[anchorIndex];
         state.videoTaskId = '';
         state.videoAnchorIndex = -1;
+        if (data.refId) {   // 成片可复用参考：刷新后仍接入链式创作
+          state.lastGenRefId = data.refId;
+        }
         actions.showResult(data.url, meta);
-        actions.addToHistory(data.url, meta, anchor, data.poster || '');   // 落盘同时清掉任务凭证
+        actions.addToHistory(data.url, meta, anchor, data.poster || '', data.refId || '');   // 落盘同时清掉任务凭证
         actions.registerAsset({ url: data.url, meta, prompt: state.prompt });
         message.success(`生成成功！耗时 ${secs}s`);
       } else if (ok && st === 'error') {
@@ -850,33 +907,52 @@ export const actions = {
   // ---- 生成 ----
   // promptOverride 可选：agent 自动生成时直接携带优化后的提示词；anchor 为生成结果的挂载点（智能体消息）
   // skipConfirm：已从聊天里确认过，直接生成（避开二次确认）
-  async generate(promptOverride, anchor, skipConfirm) {
+  async generate(promptOverride, anchor, skipConfirm, opts = {}) {
     if (state.generating) return;
     const prompt = String(promptOverride != null ? promptOverride : state.prompt).trim();
     if (!prompt) { message.error('请输入 Prompt'); return; }
-    const refErr = actions.validateRefs();
+
+    // ---- 参考组装：默认用全部已上传参考；智能体可指定子集（refSelection）或串联上一步生成的成片（useGenerated）----
+    const selNames = Array.isArray(opts.refSelection)
+      ? opts.refSelection.map(s => String(s || '').trim()).filter(Boolean)
+      : null;
+    const selectedRefs = (!opts.refSelection || opts.refSelection === 'all')
+      ? state.refs.slice()
+      : (opts.refSelection === 'none')
+        ? []
+        : state.refs.filter(r => selNames && selNames.includes(r.name));
+    const useGeneratedRef = !!(opts.useGenerated && state.lastGenRefId);
+
+    // 校验：用「实际参与生成本轮的参考」校验（含串联的上一步生成视频），覆盖智能体链式创作（如先白模后渲染）
+    const validateKinds = [];
+    for (const r of selectedRefs) validateKinds.push(r.kind || 'other');
+    if (useGeneratedRef) validateKinds.push('video');
+    const refErr = actions.validateRefs(validateKinds);
     if (refErr) { message.error(refErr); return; }
 
     // 高质量档（步数 > 5，如「验证」25 步、「发布」50 步）需确认后再生成：
     // 不用弹窗，把确认写进聊天线程（前端显示，不落库），点「确认生成」才真正调用
     if (!skipConfirm && state.steps > 5) {
-      state.pendingConfirm = { prompt, anchor };
+      state.pendingConfirm = { prompt, anchor, opts };
       return;
     }
 
-    // 先把参考文件上传到后端缓存拿稳定 id（幂等：已有 id 的跳过；t2va 无参考则跳过）
-    await uploadRefFiles(state.refs);
-    const expired = state.refs.filter(r => !r.id);   // 复原的老占位（无 id）或上传失败
+    // 只上传本轮会用到的参考到后端缓存拿稳定 id（幂等：已有 id 的跳过；被智能体排除的参考无需占用）。
+    // 先确保会话存在，参考上传才能带上 session（OSS 按会话分目录）。
+    actions.ensureConversation();
+    await uploadRefFiles(selectedRefs);
+    const expired = selectedRefs.filter(r => !r.id);   // 复原的老占位（无 id）或上传失败
     if (expired.length) {
       message.warning(`有 ${expired.length} 个参考文件未可用，请重新上传后再生成（${expired.map(r => r.name).join('、')}）`);
       return;
     }
+    // 串联的上一步生成成片参考已缓存在服务端（内容哈希 id），无需上传；若已过期服务端会返回「参考文件缓存已失效」
 
     // ---- Manual 模式也进统一对话线程：把本次 prompt + 参考快照登记成一条用户消息，
     //      并预置一条 assistant 空消息作结果锚点；生成完成后结果视频挂回该锚点，
     //      让「上传的参考 + 生成过程 + 结果」都体现在对话里（与 Agent 模式一致）----
     if (!anchor && !state.agentActive) {
-      const turnRefs = state.refs.map(r => ({ id: r.id || '', name: r.name, kind: r.kind, url: r.url || '' }));
+      const turnRefs = selectedRefs.map(r => ({ id: r.id || '', name: r.name, kind: r.kind, url: r.url || '' }));
       state.agentTurns.push({ role: 'user', content: prompt, refs: turnRefs });
       state.agentTurns.push({ role: 'assistant', content: '', thinking: '', video: null });   // 结果锚点
       state.sessionOpen = true;                      // 展开统一会话视图（Composer 弹起对话面板）
@@ -896,6 +972,7 @@ export const actions = {
     // task 按模式映射：t2va（FL2VA 纯文本）/ fl2va（FL2VA 首尾帧）/ ref2va（Ref2VA 全模态参考）
     const payload = {
       prompt,
+      session: state.convId || '',            // 会话：成片按 kagent/session-<sid>/result 分目录
       aspect_ratio: state.aspectRatio,
       width: state.width,
       height: state.height,
@@ -907,11 +984,26 @@ export const actions = {
         duration: state.duration,
         audio_flow_shift: state.audioFlowShift
       }),
-      // Ref2VA = 有序多模态参考 DiT：按选择顺序把缓存 id 传给后端，后端取回文件重拼 multipart
-      reference_ids: state.refs.map(r => r.id).filter(Boolean)
+      // Ref2VA = 有序多模态参考 DiT：按「智能体选择/顺序」把参考 id 传给后端，后端取回文件重拼 multipart；
+      // 智能体判定「使用生成视频作为参考」（链式创作，如先白模后渲染）→ 追加最近成片的 ref_id
+      reference_ids: [
+        ...selectedRefs.map(r => r.id).filter(Boolean),
+        ...(useGeneratedRef ? [state.lastGenRefId] : [])
+      ]
     };
     if (state.seed >= 0) payload.seed = state.seed;
     const body = JSON.stringify(payload);
+
+    // 参考已随用户消息快照进入对话线程（Manual 统一会话视图）：从底部输入区清掉「已发送的参考」，
+    // 消息气泡里仍可回看/追溯；此处 payload 已按本次模式构造完，清空后再按剩余参考重新自动判定模式（供下一轮）。
+    let sentRefSnap = [];   // 清空前快照，供生成成功后的资产登记保留「本单用到的参考」元数据
+    if (!anchor && !state.agentActive) {
+      sentRefSnap = snapshotRefs();
+      state.refs.forEach(revokeRefUrl);
+      state.refs = [];
+      actions.syncMode();
+      actions.persistConversation();
+    }
 
     const startTime = Date.now();
     // 前端本地秒表：每 1s 刷新「已等待 Xs…」，不依赖 SSE heartbeat 实时到达
@@ -967,6 +1059,10 @@ export const actions = {
           } else if (ev.type === 'done') {
             url = ev.url || '';
             poster = ev.poster || '';
+            if (ev.ref_id) {   // 成片已登记为可复用参考：记录为「上一步生成」，供后续链式创作复用
+              state.lastGenRefId = ev.ref_id;
+              state.lastGenPrompt = prompt;
+            }
           } else if (ev.type === 'error') {
             lastError = ev.message || '生成失败';
           }
@@ -980,8 +1076,8 @@ export const actions = {
       state.videoTaskId = '';          // 任务已完成：清掉恢复凭证（addToHistory 落盘时同步清掉）
       state.videoAnchorIndex = -1;
       actions.showResult(url, meta);
-      actions.addToHistory(url, meta, genAnchor, poster);
-      actions.registerAsset({ url, meta, prompt });   // 资产独立登记（与对话解耦：删对话不影响资产，删资产不影响对话内播放）
+      actions.addToHistory(url, meta, genAnchor, poster, state.lastGenRefId);
+      actions.registerAsset({ url, meta, prompt, refs: sentRefSnap });   // 资产独立登记（与对话解耦：删对话不影响资产，删资产不影响对话内播放）
       message.success(`生成成功！耗时 ${elapsed}s`);
     } catch (err) {
       // 请求异常（4xx / 上游错误）：清掉恢复凭证，避免刷新后反复恢复一个失败/不存在的任务

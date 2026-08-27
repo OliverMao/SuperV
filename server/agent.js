@@ -64,7 +64,7 @@ async function getAgentSession(sessionId, sysPrompt) {
 }
 
 // 构造「视觉AI导演」系统提示词：覆盖 pi 默认 coding agent，专注视频前期导演与提示词策划
-function buildAgentSystem(refs, historyText = '', configText = '') {
+function buildAgentSystem(refs, historyText = '', configText = '', genText = '') {
   const modeTable = [
     ['t2va', 'FL2VA', '纯文本（无参考）'],
     ['first_frame', 'FL2VA', '1 张图，作为输出视频的第 1 帧（首帧引导）'],
@@ -116,8 +116,14 @@ ${modeTable}
      - duration（视频时长，秒）：只允许 4 / 5 / 10 / 15（整数）
      - aspect_ratio（画幅比例）：只允许 "16:9" / "9:16" / "1:1" / "4:3" / "3:4" / "21:9"
    · 修改了参数时，必须在 notes 里一句话说明「已按你的要求调整：XXX → YYY」，让用户清楚发生了什么。
+7. 参考使用策略（重要）：已上传参考是一个「参考池」，默认全部参与生成（ref_selection 省略或填 "all"）。若用户意图只针对其中某几个参考（如「只基于第 2 张图 / 忽略音频 / 只用角色那张」），用 ref_selection 按**参考名精确匹配**指定子集（元素必须与已上传参考的名字一致）；用户要纯文本创作、完全不用任何参考时用 "none"（此时 mode 取 t2va 或按需）。
+8. 链式创作（使用上一步生成视频作为参考，重要）：当用户想对「刚才生成的那支成片」继续加工时（典型如“先生成白模 → 再对白模渲染上色/换风格/加细节”，把上一步生成的白模成片作为参考来渲染），在方案里置 use_generated: true，前端会把最近一支已生成的成片作为参考参与本轮生成。置 true 后 mode 必须选与「参考视频」兼容的值（video 或 mixed 等），并在 notes 一句话说明“将用上一步生成的成片作为参考”。
 
-已上传参考：${refDesc}${configText ? `
+已上传参考：${refDesc}${genText ? `
+
+【上一步生成（可复用的成片参考）】
+${genText}
+以上是当前对话最近生成的一支成片的信息（已登记为可复用参考，无需重新上传）。若用户意图是加工/渲染/基于这支成片继续创作（链式创作），在方案里置 use_generated: true；若用户是全新创作、与上一步成片无关，则省略或 false。` : ''}${configText ? `
 
 【用户当前生成配置】（以下为当前生效值；仅当用户明确要求改参数时，可在 config_changes 中按上表输出修改，否则一律保持这些值）
 ${configText}
@@ -128,7 +134,7 @@ ${historyText}
 以上是续接对话的上下文（用于延续思路，请基于它理解用户这轮的诉求，不要重复此前已给出的方案，也不要把它当作又一轮新提问来回答）。` : ''}
 
 每一轮都严格只输出一个 JSON 对象，不要任何其他文字、不要 markdown 代码块围栏：
-{"mode":"<上面 7 个之一>","optimized_prompt":"<优化后的导演脚本提示词>","needs_clarification":true或false,"questions":["<问题1>","<问题2>"],"notes":"<导演说明/分镜要点；若改了参数必须在这里注明调整内容，可为空字符串>","title":"<为本轮对话总结的简短中文标题，18字以内，一句话概括用户当前的核心创作诉求/主题，不要引号、不要解释>","config_changes":{<可选；仅当用户要求改参数时才填，未要求的字段一律省略>},"depth_video":true或false（可选；仅当用户要求把参考视频送 DA3 深度处理（输出原始视频、帧率与原始一致）作为参考时为 true，否则省略或 false）}
+{"mode":"<上面 7 个之一>","optimized_prompt":"<优化后的导演脚本提示词>","needs_clarification":true或false,"questions":["<问题1>","<问题2>"],"notes":"<导演说明/分镜要点；若改了参数必须在这里注明调整内容，可为空字符串>","title":"<为本轮对话总结的简短中文标题，18字以内，一句话概括用户当前的核心创作诉求/主题，不要引号、不要解释>","config_changes":{<可选；仅当用户要求改参数时才填，未要求的字段一律省略>},"depth_video":true或false（可选；仅当用户要求把参考视频送 DA3 深度处理（输出原始视频、帧率与原始一致）作为参考时为 true，否则省略或 false）,"ref_selection":"all" 或 "none" 或用数组按参考名指定只使用部分参考（可选；默认 all），"use_generated":true或false（可选；用户要把上一步生成的成片作为参考时 true，否则省略或 false）}
 config_changes 示例（仅当用户明确要求改参数时按需给出）：
 · 用户说「生成质量提高到最高」→ "config_changes":{"quality":"最高质量"}
 · 用户说「换成 2K 分辨率、10 秒」→ "config_changes":{"resolution":"2K","duration":10}
@@ -145,13 +151,27 @@ export function agentChat(req, res) {
     const content = String(parsed.content || '').trim();          // 本轮用户消息（会话历史由 pi session 负责）
     const sessionId = String(parsed.sessionId || 'default').replace(/[^\w-]/g, '');
     const refs = Array.isArray(parsed.refs) ? parsed.refs : [];
-    // 继续对话：只传上次的对话作为上下文，不传参考/视频（视频是生成结果，不属于下一步的输入）
+    // 完整对话上下文：全部轮次（不再截断），每轮附带该轮用户消息的参考（名称/类型，不含文件）；
+    // 生成的成片（输出）由前端不传 + 此处 mask 双重排除，不进下一步对话
     const conversation = Array.isArray(parsed.conversation) ? parsed.conversation : [];
     const configText = String(parsed.config || '').trim();
+    // 上一步生成的成片（可复用参考）：由前端告知是否存在 + 生成提示词摘要，供链式创作判断
+    const lastGen = (parsed.lastGenerated && typeof parsed.lastGenerated === 'object') ? parsed.lastGenerated : null;
+    const genText = (lastGen && lastGen.hasRef && String(lastGen.prompt || '').trim())
+      ? `最近生成成片（已登记为可复用参考）：由提示词「${maskGeneratedVideos(String(lastGen.prompt).trim()).slice(0, 160)}」生成。`
+      : '';
+    // 该轮附带的参考：如「（本消息附加参考：xxx.png（图片）、yyy.mp4（视频））」
+    const refLineOf = (m) => {
+      const refs = Array.isArray(m && m.refs)
+        ? m.refs.filter(r => r && (r.name || r.kind))
+        : [];
+      if (!refs.length) return '';
+      const kindName = { image: '图片', video: '视频', audio: '音频' };
+      return `（本消息附加参考：${refs.map(r => `${r.name || '(未命名)'}（${kindName[r.kind] || (r.kind || '参考')}）`).join('、')}）`;
+    };
     const historyText = conversation
       .filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.content || '').trim())
-      .slice(-14)
-      .map(m => `${m.role === 'user' ? '用户' : '智能体'}：${maskGeneratedVideos(m.content).slice(0, 600)}`)
+      .map(m => `${m.role === 'user' ? '用户' : '智能体'}${refLineOf(m)}：${maskGeneratedVideos(m.content).slice(0, 1200)}`)
       .join('\n');
     if (!content) { sendJson(res, 400, { error: '内容为空' }); return; }
 
@@ -166,7 +186,7 @@ export function agentChat(req, res) {
 
     let entry;
     try {
-      entry = await getAgentSession(sessionId, buildAgentSystem(refs, historyText, configText));
+      entry = await getAgentSession(sessionId, buildAgentSystem(refs, historyText, configText, genText));
     } catch (e) {
       log(`[agent] session create error: ${e.message}`);
       send({ type: 'agent_error', message: String(e.message || e) });
@@ -204,6 +224,7 @@ export function agentChat(req, res) {
     const promptContent = maskGeneratedVideos([
       configText ? `【当前生成配置】${configText}` : '',
       refLine,
+      genText ? `【上一步生成成片（可复用参考）】${genText}` : '',
       `用户消息：${content}`
     ].filter(Boolean).join('\n'));
     try {

@@ -1,12 +1,34 @@
 <script setup>
+import { computed } from 'vue';
 import { state, actions, getters } from '../store.js';
+
+// 与主输入区一致：已随消息发进对话线程/气泡的参考（气泡里可见）不再重复展示在参考条里
+const visibleRefs = computed(() => getters.unsentRefs());
+const sentIds = computed(() => {
+  const s = new Set();
+  for (const t of state.agentTurns) {
+    if (t.role !== 'user') continue;
+    for (const r of (t.refs || [])) if (r.id) s.add(r.id);
+  }
+  return s;
+});
+// 可见下标 → state.refs 真实下标（可见列表过滤掉了已发送参考，移除时要换算）
+function refIndex(vi) {
+  let seen = -1;
+  for (let i = 0; i < state.refs.length; i++) {
+    if (sentIds.value.has(state.refs[i].id)) continue;
+    seen++;
+    if (seen === vi) return i;
+  }
+  return -1;
+}
 </script>
 
 <template>
-  <div v-if="getters.hasRefs()" class="ref-strip">
-    <div v-for="(ref, i) in state.refs" :key="i" class="ref-card" :class="{ restored: ref.restored && !ref.id }">
+  <div v-if="visibleRefs.length" class="ref-strip">
+    <div v-for="(ref, i) in visibleRefs" :key="i" class="ref-card" :class="{ restored: ref.restored && !ref.id }">
       <span class="badge">{{ i + 1 }}</span>
-      <button type="button" class="rm" @click="actions.removeRef(i)" title="移除">×</button>
+      <button type="button" class="rm" @click="actions.removeRef(refIndex(i))" title="移除">×</button>
       <img v-if="ref.kind === 'image' && ref.url" :src="ref.url" alt="" />
       <video v-else-if="ref.kind === 'video' && ref.url" :src="ref.url" muted preload="metadata"></video>
       <div v-else-if="ref.kind === 'audio' && ref.url" class="audio-thumb">🎵</div>

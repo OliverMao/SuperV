@@ -55,14 +55,15 @@ export function missingRefIds(ids) {
 
 // 统一落库：走 OSS（成功只存元数据）或本地兜底（写 <id>.bin + 元数据）。
 // src: { buf: Buffer } 或 { file: 本地临时文件路径 }。返回 { id, name, kind }。
-async function storeRef(id, opts, src) {
+// sid：可选会话 id，OSS 对象键按「kagent/session-<sid>/ref/<id>」会话化分目录。
+async function storeRef(id, opts, src, sid) {
   const name = String(opts.name || 'ref').slice(0, 240);
   const kind = opts.kind || 'image';
   const contentType = opts.contentType || 'application/octet-stream';
   const size = src.buf ? src.buf.length : (opts.size || 0);
   let objectKey = '';
   if (isOssEnabled()) {
-    const key = refKey(id);
+    const key = refKey(id, sid);
     const url = src.buf
       ? await uploadBuffer(key, src.buf, contentType)
       : await uploadFile(key, src.file, contentType);
@@ -87,10 +88,10 @@ async function storeRef(id, opts, src) {
 
 // 把二进制内容按内容哈希缓存为参考文件（深度视频产物等共用入口）。
 // 同内容重复 → 命中同一 id，天然去重。返回 { id, name, kind }；buf 为空返回 null。
-export async function cacheRefBuffer(buf, opts = {}) {
+export async function cacheRefBuffer(buf, opts = {}, sid) {
   if (!buf || !buf.length) return null;
   const id = crypto.createHash('sha256').update(buf).digest('hex');
-  return storeRef(id, opts, { buf });
+  return storeRef(id, opts, { buf }, sid);
 }
 
 function cleanupRefs() {
@@ -115,12 +116,14 @@ function cleanupRefs() {
   } catch (_) {}
 }
 
-// ===== POST /api/refs：参考文件上传（raw body + 查询/头带 name、kind）=====
+// ===== POST /api/refs：参考文件上传（raw body + 查询/头带 name、kind、session）=====
 // 流式写入临时文件并在传输中计算 sha256 → 落 OSS/本地缓存（大文件不整块进内存）。
+// session（x-session）用于把对象键会话化：kagent/session-<sid>/ref/<id>。
 export async function uploadRef(req, res) {
   const q = new URL(req.url, 'http://h3.local').searchParams;
   const name = String(q.get('name') || req.headers['x-file-name'] || 'ref').slice(0, 240);
   const kind = String(q.get('kind') || req.headers['x-file-kind'] || 'image');
+  const sid = String(q.get('session') || req.headers['x-session'] || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);
   const contentType = String(req.headers['content-type'] || 'application/octet-stream');
   const MAX = 200 * 1024 * 1024;
 
@@ -151,7 +154,7 @@ export async function uploadRef(req, res) {
     return sendJson(res, 400, { error: '空文件' });
   }
   const id = hash.digest('hex');
-  const meta = await storeRef(id, { name, kind, contentType, size }, { file: tmp });
+  const meta = await storeRef(id, { name, kind, contentType, size }, { file: tmp }, sid);
   return sendJson(res, 200, meta);
 }
 

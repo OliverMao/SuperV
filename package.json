@@ -10,6 +10,7 @@
     "dev:server": "node server/index.js",
     "build": "vite build",
     "migrate:oss": "node scripts/migrate-oss.mjs",
+    "migrate:oss:session": "node scripts/migrate-oss-session.mjs",
     "preview": "node scripts/preview.mjs",
     "preview:vite": "vite preview"
   },

@@ -12,6 +12,7 @@
 //   · private：私有桶，返回预签名直读 URL（TTL = OSS_PRESIGN_TTL），
 //     过期后历史库里的旧链接失效，需重新签。
 import fs from 'fs';
+import path from 'path';
 import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -41,26 +42,52 @@ export function isOssEnabled() {
 }
 
 // ---- 对象键规划（与前端 poster.js 识别规则保持一致）----
-// 成片:     <prefix>/video_<xxx>.mp4
-// 预览图:   <prefix>/video_<xxx>.jpg   （同名 .jpg，前端把成片 URL 的同目录扩名换成 .jpg 即得预览图）
-// 参考文件: <prefix>/refs/<sha256>      （用户上传的图/视频/音频，内容哈希去重）
-// 深度产物: <prefix>/depth/<taskId>/<file>
-export function mediaKey(name) {
+// 所有上传按「会话」划分目录：<根>/session-<会话id>/<类型>/<文件>
+//   成片/预览图: kagent/session-xxx/result/video_<xxx>.mp4|.jpg
+//   参考文件:    kagent/session-xxx/ref/<sha256>      （用户上传的图/视频/音频，内容哈希去重）
+//   深度产物:    kagent/session-xxx/depth/<taskId>/<file>
+// 缺省会话（老数据 / 无会话上下文）回退 <根>/<类型>/<文件>。
+const ROOT = 'kagent';
+function sessionDir(sid) {
+  const s = String(sid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);
+  return s ? `session-${s}` : '';
+}
+export function mediaKey(name, sid) {
   const base = String(name || '').replace(/\\/g, '/').split('/').pop();
-  return OSS.prefix ? `${OSS.prefix}/${base}` : base;
+  return `${ROOT}${sessionDir(sid) ? '/' + sessionDir(sid) : ''}/result/${base}`;
 }
-export function posterKey(name) {
+export function posterKey(name, sid) {
   const base = String(name || '').replace(/\\/g, '/').split('/').pop().replace(/\.mp4$/i, '') + '.jpg';
-  return OSS.prefix ? `${OSS.prefix}/${base}` : base;
+  return `${ROOT}${sessionDir(sid) ? '/' + sessionDir(sid) : ''}/result/${base}`;
 }
-export function refKey(id) {
+export function refKey(id, sid) {
   const k = String(id || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 128) || 'ref';
-  return OSS.prefix ? `${OSS.prefix}/refs/${k}` : `refs/${k}`;
+  return `${ROOT}${sessionDir(sid) ? '/' + sessionDir(sid) : ''}/ref/${k}`;
 }
-export function depthKey(taskId, file) {
+export function depthKey(taskId, file, sid) {
   const t = String(taskId || '').replace(/[^A-Za-z0-9_-]/g, '');
   const f = String(file || '').split('/').pop().replace(/[^\w.\-()\[\] ]+/g, '_');
-  return OSS.prefix ? `${OSS.prefix}/depth/${t}/${f}` : `depth/${t}/${f}`;
+  return `${ROOT}${sessionDir(sid) ? '/' + sessionDir(sid) : ''}/depth/${t}/${f}`;
+}
+
+// 成片的对象键是会话化的；交付/预览只需文件名时，靠「进程内 + 落盘元数据」找到真实对象键。
+const VIDEO_META_DIR = CONFIG.videoDir;
+const VIDEO_KEYS = new Map();
+export function noteVideoKey(name, key) {
+  if (!key) return;
+  VIDEO_KEYS.set(String(name || ''), key);
+  try {
+    fs.writeFileSync(path.join(VIDEO_META_DIR, path.basename(String(name || ''), '.mp4') + '.key.json'), JSON.stringify({ o: key }));
+  } catch (_) {}
+}
+export function videoObjectKey(name) {
+  const hit = VIDEO_KEYS.get(String(name || ''));
+  if (hit) return hit;
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(VIDEO_META_DIR, path.basename(String(name || ''), '.mp4') + '.key.json'), 'utf8'));
+    if (j && j.o) return j.o;
+  } catch (_) {}
+  return null;
 }
 
 // 公有读直链：优先 CDN 域名（OSS_PUBLIC_BASE），否则用 endpoint/bucket 拼
@@ -119,7 +146,7 @@ export async function mediaUrlToDirect(u) {
   const s = String(u || '').trim();
   const name = resolveVideoName(s);
   if (!name) return s;
-  const direct = await keyDirectOrPresigned(mediaKey(name));
+  const direct = await keyDirectOrPresigned(videoObjectKey(name) || mediaKey(name));
   return direct || s;
 }
 
@@ -137,7 +164,8 @@ export async function posterUrlToDirect(u) {
   if (!isOssEnabled()) return '';
   const name = resolveVideoName(u);
   if (!name) return '';
-  const d = await keyDirectOrPresigned(posterKey(name));
+  const jpg = (videoObjectKey(name) || mediaKey(name)).replace(/\.mp4$/i, '.jpg');
+  const d = await keyDirectOrPresigned(jpg);
   return d || '';
 }
 

@@ -53,13 +53,13 @@ function pruneDepth() {
     }
   }
 }
-function createDepthTask(jobId, params, refId) {
+function createDepthTask(jobId, params, refId, sid) {
   pruneDepth();
   const taskId = 'depth_' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
   const now = Date.now();
   const t = {
     taskId, jobId, status: 'queued', progress: 0, message: '已提交深度视频任务', error: '',
-    results: {}, params, refId, createdAt: now, updatedAt: now, finishedAt: 0
+    results: {}, params, refId, sid: sid || '', createdAt: now, updatedAt: now, finishedAt: 0
   };
   TASKS.set(taskId, t);
   return t;
@@ -175,7 +175,7 @@ async function finalizeDepth(taskId, job) {
         fs.writeFileSync(local, r.body);
         results[a.key] = '/api/depth/result/' + taskId + '/' + a.file;   // 默认本地交付
         if (isOssEnabled()) {
-          const u = await uploadFile(depthKey(taskId, a.file), local, a.type);
+          const u = await uploadFile(depthKey(taskId, a.file, t.sid), local, a.type);
           if (u) results[a.key] = u;
         }
         log(`[depth] ${taskId} artifact ${a.key} ${r.body.length}B -> ${results[a.key]}`);
@@ -195,7 +195,7 @@ async function finalizeDepth(taskId, job) {
         name: `深度视频_${taskId}.mp4`,
         kind: 'video',
         contentType: 'video/mp4'
-      });
+      }, t.sid);
       if (ref) {
         results.ref_id = ref.id;
         results.ref_name = ref.name;
@@ -212,7 +212,7 @@ async function finalizeDepth(taskId, job) {
         name: `深度结果_${taskId}.zip`,
         kind: 'file',
         contentType: 'application/zip'
-      });
+      }, t.sid);
       if (ref) {
         results.depth_ref_id = ref.id;
         results.depth_ref_name = ref.name;
@@ -240,6 +240,7 @@ export async function depthGenerate(req, res) {
 
   const refId = String(body.ref_id || '').trim();
   if (!refId || !refExists(refId)) return sendJson(res, 400, { error: '参考视频不存在或已失效，请重新上传' });
+  const sid = String(body.session || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);   // 会话：产物按会话分目录
   const refMeta = readRefMeta(refId);
   const refBuf = await readRefBuffer(refId);   // 参考文件可能在 OSS，按对象键异步取回
   if (!refBuf) return sendJson(res, 400, { error: '参考文件读取失败，请重新上传' });
@@ -268,7 +269,7 @@ export async function depthGenerate(req, res) {
     return sendJson(res, 502, { error: '深度视频服务不可用: ' + (e && e.message || e) });
   }
 
-  const task = createDepthTask(job.job_id, {}, refId);
+  const task = createDepthTask(job.job_id, {}, refId, sid);
   log(`[depth] submit ${task.taskId} job=${job.job_id} ref=${refId}`);
   schedulePoll(task.taskId);   // 后台轮询：客户端断开也不影响任务完成
   return sendJson(res, 200, { taskId: task.taskId, jobId: task.jobId, status: task.status });

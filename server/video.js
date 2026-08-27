@@ -8,10 +8,10 @@ import { promisify } from 'util';
 import { CONFIG } from './config.js';
 import { log } from './logger.js';
 import { sendJson, readJsonBody } from './util.js';
-import { buildMultipart, resolveRefParts, missingRefIds } from './refs.js';
+import { buildMultipart, resolveRefParts, missingRefIds, cacheRefBuffer } from './refs.js';
 import {
   isOssEnabled, mediaKey, posterKey, uploadFile, keyDirectOrPresigned, objectExists,
-  mediaUrlToDirect, posterUrlToDirect
+  mediaUrlToDirect, posterUrlToDirect, noteVideoKey, videoObjectKey
 } from './oss.js';
 
 // 上游协议选择
@@ -49,10 +49,13 @@ async function faststartRemux(raw, final) {
   }
 }
 
-// 落盘成片（含 moov 前置重排）→ 上传 OSS（启用时）。返回 { name, url, size }；调用处需 await。
+// 落盘成片（含 moov 前置重排）→ 上传 OSS（启用时）。返回 { name, url, size, refId, refName }；调用处需 await。
 //   url：优先为 OSS 直链（前端直接从 OSS 拉取，不经后端）；OSS 未启用或上传失败回退本地 /api/video/result/。
 //   入参保留 Buffer（上游 base64 分支）与 Readable 流（上游直出 mp4 分支：边收边写，避免大文件整块进内存）。
-export async function saveVideo(src) {
+//   refId/refName：成片同时登记为可复用参考（sha256 内容哈希缓存），供后续「链式创作」——
+//   智能体判断用户意图是把这支生成视频作为参考（如"先白模、后渲染"）时，直接按 ref_id 复用。
+const MAX_REF_REGISTER = 200 * 1024 * 1024;   // 与 /api/refs 上传上限一致，超大成片不登记参考
+export async function saveVideo(src, sid) {
   const name = `video_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}.mp4`;
   const final = path.join(VIDEO_DIR, name);
   const raw = path.join(VIDEO_DIR, name + '.tmp');
@@ -72,11 +75,26 @@ export async function saveVideo(src) {
   // 上传 OSS 拿直链（失败回退本地 URL）。local 始终保留（7 天 TTL），供本地预览端点回退/兜底。
   let url = null;
   if (isOssEnabled()) {
-    url = await uploadFile(mediaKey(name), final, 'video/mp4').catch(() => null);
+    const key = mediaKey(name, sid);         // 会话化对象键：kagent/session-<sid>/result/<name>
+    url = await uploadFile(key, final, 'video/mp4').catch(() => null);
+    if (url) noteVideoKey(name, key);        // 记录对象键：交付/预览按文件名回查（重启后可经落盘元数据恢复）
   }
   if (!url) url = '/api/video/result/' + name;
-  prewarmPoster(name);   // 异步预热首帧预览图（本地抽帧 + OSS 上传，不阻塞生成、失败不影响主流程）
-  return { name, url, size: fs.existsSync(final) ? fs.statSync(final).size : 0 };
+  // 成片登记为可复用参考：内容哈希 id（同内容天然去重）；超大文件跳过。
+  let refId = '', refName = '';
+  const size = fs.existsSync(final) ? fs.statSync(final).size : 0;
+  if (size > 0 && size <= MAX_REF_REGISTER) {
+    try {
+      const buf = fs.readFileSync(final);
+      const ref = await cacheRefBuffer(buf, {
+        name: '生成_' + path.basename(final, '.mp4'), kind: 'video',
+        contentType: 'video/mp4', size
+      });
+      if (ref) { refId = ref.id; refName = ref.name; }
+    } catch (_) { /* 登记失败不影响生成主流程 */ }
+  }
+  prewarmPoster(name, sid);   // 异步预热首帧预览图（本地抽帧 + OSS 上传会话化路径，不阻塞生成、失败不影响主流程）
+  return { name, url, size, refId, refName };
 }
 
 // ===== 视频预览图（轻量首帧 JPEG）=====
@@ -136,11 +154,11 @@ export function ensureVideoPoster(videoName) {
   return job;
 }
 
-function prewarmPoster(name) {
-  // 本地懒生成首帧图（与 mp4 同名 .jpg）；OSS 启用时再上传同名预览图，前端直接从 OSS 拉小图
+async function prewarmPoster(name, sid) {
+  // 本地懒生成首帧图（与 mp4 同名 .jpg）；OSS 启用时再上传同名预览图（会话化路径），前端直接从 OSS 拉小图
   ensureVideoPoster(name).then((jpg) => {
     if (jpg && isOssEnabled() && fs.existsSync(jpg)) {
-      uploadFile(posterKey(name), jpg, 'image/jpeg').catch(() => {});
+      uploadFile(posterKey(name, sid), jpg, 'image/jpeg').catch(() => {});
     }
   }).catch(() => {});
 }
@@ -160,7 +178,7 @@ function cleanupVideos() {
 // ===== 生成任务登记（服务端）=====
 // 前端在「生成中刷新/关页」时，只断开 SSE 连接，不再中止上游生成：
 // 任务继续在后台完成，结果写入本任务表，前端重开页面后通过 GET /api/video/tasks/:id 轮询恢复。
-const TASKS = new Map();                 // taskId -> { taskId, status: running|done|error, url, error, referenceIds, createdAt, updatedAt }
+const TASKS = new Map();                 // taskId -> { taskId, status: running|done|error, url, error, referenceIds, refId, createdAt, updatedAt }
 const TASK_TTL_MS = 12 * 60 * 60 * 1000; // 任务记录保留 12 小时（成片文件本身另有 7 天 TTL）
 function pruneTasks() {
   const cutoff = Date.now() - TASK_TTL_MS;
@@ -188,7 +206,7 @@ export async function serveVideoTask(req, res, taskId) {
   const [url, poster] = await Promise.all([mediaUrlToDirect(t.url || ''), posterUrlToDirect(t.url || '')]);
   return sendJson(res, 200, {
     taskId: t.taskId, status: t.status, url, poster, error: t.error,
-    referenceIds: t.referenceIds || [], createdAt: t.createdAt, updatedAt: t.updatedAt, finishedAt: t.finishedAt || 0
+    referenceIds: t.referenceIds || [], refId: t.refId || '', createdAt: t.createdAt, updatedAt: t.updatedAt, finishedAt: t.finishedAt || 0
   });
 }
 
@@ -205,6 +223,7 @@ export async function videoGenerate(req, res) {
   const prompt = String(body.prompt || '').trim();
   if (!prompt) return sendJson(res, 400, { error: 'prompt 不能为空' });
   const referenceIds = Array.isArray(body.reference_ids) ? body.reference_ids.filter(x => x) : [];
+  const sid = String(body.session || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);   // 会话：OSS 对象键按会话划分
 
   // 参考文件：全部需在后端缓存里命中，否则告诉用户重新上传（不重复旧版 "复原占位参考没有文件" 的前端拦截）
   const missing = missingRefIds(referenceIds);
@@ -277,13 +296,14 @@ export async function videoGenerate(req, res) {
       settled = true;
       const fin = Date.now();
       if (errPayload) saveTask(taskId, { status: 'error', error: errPayload, finishedAt: fin });
-      else saveTask(taskId, { status: 'done', url: patch.url, finishedAt: fin });
+      else saveTask(taskId, { status: 'done', url: patch.url, refId: patch.refId || '', refName: patch.refName || '', finishedAt: fin });
       if (!finished) {
         if (errPayload) send({ type: 'error', message: errPayload });
         else {
-          // done 附 OSS 直链（url 已是 OSS 预签名）+ OSS 预览图直链，前端播放/缩略图直连 OSS
+          // done 附 OSS 直链（url 已是 OSS 预签名）+ OSS 预览图直链，前端播放/缩略图直连 OSS；
+          // ref_id：成片已登记为可复用参考，供后续「使用生成视频作为参考」的链式创作复用
           const poster = await posterUrlToDirect(patch.url || '').catch(() => '');
-          send({ type: 'done', url: patch.url, id: patch.id || null, poster, reference_ids: referenceIds });
+          send({ type: 'done', url: patch.url, id: patch.id || null, poster, reference_ids: referenceIds, ref_id: patch.refId || '' });
         }
       }
       finish();
@@ -301,9 +321,9 @@ export async function videoGenerate(req, res) {
       });
     } else if (ct.includes('video/mp4') || ct.includes('application/octet-stream')) {
       // 视频成片：直接把上游响应体交给 saveVideo 流式落盘（边收边写，大文件不整块进内存）
-      saveVideo(pres).then((file) => {
+      saveVideo(pres, sid).then((file) => {
         log(`[video] done ${file.name} ${file.size}B -> ${file.url} (${Date.now() - t0}ms)`);
-        finalize({ url: file.url, id: file.name.replace('.mp4', '') }, '');
+        finalize({ url: file.url, id: file.name.replace('.mp4', ''), refId: file.refId, refName: file.refName }, '');
       }).catch((e) => {
         const m = '视频落盘失败: ' + (e && e.message || e);
         log('[video] ' + m);
@@ -320,8 +340,8 @@ export async function videoGenerate(req, res) {
           finalize({ url: json.video_url, id: null }, '');
         } else if (json.video_base64) {
           try {
-            const file = await saveVideo(Buffer.from(json.video_base64, 'base64'));
-            finalize({ url: file.url, id: file.name.replace('.mp4', '') }, '');
+            const file = await saveVideo(Buffer.from(json.video_base64, 'base64'), sid);
+            finalize({ url: file.url, id: file.name.replace('.mp4', ''), refId: file.refId, refName: file.refName }, '');
           } catch (e) {
             finalize({}, '视频落盘失败: ' + (e && e.message || e));
           }
@@ -368,7 +388,7 @@ export function serveVideoPoster(req, res, urlPath) {
   ensureVideoPoster(mp4).then((jpg) => {
     if (!jpg) {
       if (isOssEnabled()) {
-        keyDirectOrPresigned(posterKey(mp4)).then((u) => {
+        keyDirectOrPresigned((videoObjectKey(mp4) || mediaKey(mp4)).replace(/\.mp4$/i, '.jpg')).then((u) => {
           if (u) { res.writeHead(302, { Location: u, 'Cache-Control': 'no-cache' }); return res.end(); }
           notFound();
         }).catch(notFound);
@@ -453,7 +473,7 @@ export function serveVideoResult(req, res, urlPath) {
     });
   };
   // --- OSS 优先 ---
-  const key = mediaKey(name);
+  const key = videoObjectKey(name) || mediaKey(name);   // 会话化对象键（按文件名回查元数据）
   const redirectOss = () => {
     keyDirectOrPresigned(key).then((u) => {
       if (u) { res.writeHead(302, { Location: u, 'Cache-Control': 'no-cache' }); return res.end(); }

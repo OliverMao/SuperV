@@ -1,7 +1,7 @@
 <script setup>
 import { ref, nextTick, onMounted, onBeforeUnmount, computed } from 'vue';
-import { NButton, NIcon, NInput } from 'naive-ui';
-import { AddOutline, SendOutline, SparklesOutline } from '@vicons/ionicons5';
+import { NButton, NIcon } from 'naive-ui';
+import { AddOutline, SparklesOutline } from '@vicons/ionicons5';
 import { state, actions } from '../store.js';
 import { MODES, RESOLUTIONS, QUALITIES, ASPECTS } from '../config.js';
 import VideoThumb from './VideoThumb.vue';
@@ -26,8 +26,6 @@ const showLoading = computed(() => {
   }
   return false;
 });
-const reply = ref('');
-const replyInputEl = ref(null);
 const bodyEl = ref(null);
 const viewVideo = ref('');   // 放大查看的当前视频 url
 const viewRef = ref(null);   // 放大查看的当前参考 { kind, url, name }
@@ -130,6 +128,27 @@ function configSummary(ch) {
   return parts.join('、');
 }
 
+// 智能体指定的参考使用策略：undefined=全部使用；'none'=不用参考（纯文本）；数组=按参考名精确匹配子集。
+// 名字匹配不上（模型偶发不列名/错名）时回退为 undefined（全部使用），避免生成为零参考而失败。
+function parseRefSelection(v) {
+  if (v === 'none') return 'none';
+  if (Array.isArray(v)) {
+    const names = new Set(state.refs.map(r => r.name));
+    const arr = v.map(x => String(x || '').trim()).filter(n => names.has(n));
+    return arr.length ? arr : undefined;
+  }
+  return undefined;   // 'all' / 省略 → 全部
+}
+// 结果卡片/过程展示：把智能体对参考的处置数成一行摘要
+function refStrategySummary(res) {
+  if (!res) return '';
+  const parts = [];
+  if (res.useGenerated) parts.push('使用上一步生成的成片作为参考');
+  if (res.refSelection === 'none') parts.push('不使用任何参考（纯文本创作）');
+  else if (Array.isArray(res.refSelection)) parts.push('仅使用部分参考：' + res.refSelection.join('、'));
+  return parts.join('；');
+}
+
 function tryParse(text) {
   const m = String(text || '').match(/\{[\s\S]*\}/);
   if (!m) return false;
@@ -143,14 +162,17 @@ function tryParse(text) {
         questions,
         notes: String(o.notes || ''),
         configChanges: parseConfigChanges(o),   // 智能体按用户要求直接改生成参数
-        depth: o.depth_video === true            // 用户要求把参考视频加工成深度视频作引导参考
+        depth: o.depth_video === true,           // 用户要求把参考视频加工成深度视频作引导参考
+        refSelection: parseRefSelection(o.ref_selection),   // 智能体判断本轮用哪些已上传参考
+        useGenerated: o.use_generated === true              // 智能体判断是否把上一步生成视频作为参考（链式创作）
       };
       const cur = state.agentTurns[state.agentTurns.length - 1];
       if (cur && cur.role === 'assistant') cur.result = res;
       // 生成参数调整立即可用（即使还有澄清问题也先改好，下一轮生成直接生效）
       if (Object.keys(res.configChanges).length) applyAgentConfig(res);
       phase.value = questions.length ? 'asking' : 'done';
-      pushProc('解析', `推荐模式 ${MODES[o.mode].label}${res.depth ? '，含深度视频计划' : ''}，问题 ${questions.length} 个`);
+      const refBrief = refStrategySummary(res);
+      pushProc('解析', `推荐模式 ${MODES[o.mode].label}${res.depth ? '，含深度视频计划' : ''}${refBrief ? '，' + refBrief : ''}，问题 ${questions.length} 个`);
       // 智能体随方案一起给出的标题总结 → 更新当前对话标题（尊重用户手动命名）
       const t = String(o.title || '').trim();
       if (t) actions.applyAgentTitle(t);
@@ -172,46 +194,71 @@ function tryParse(text) {
 async function startTurn(content) {
   if (running.value) return;
   content = String(content || '').trim();
-  // 仅上传了参考、没输入文字：把参考登记进对话（无文字气泡），但暂不发起智能体请求
+  // 已记入对话（用户气泡快照）的参考 id：用于区分「本轮新附加的参考」与「历史参考」，避免气泡里重复叠堆
+  const committedIds = () => {
+    const s = new Set();
+    for (const t of state.agentTurns) for (const r of (t.refs || [])) if (r.id) s.add(r.id);
+    return s;
+  };
+  // 仅上传/附加了参考、没输入文字：把「新加入」的参考登记成一条无文字用户气泡（不发起智能体请求）；
+  // 首轮或对话中途都可再附加参考，登记后出现在对话里，可供后续继续聊
   if (!content) {
-    if (state.agentActive && state.refs.length && !state.agentTurns.length) {
-      actions.ensureSession();
+    if (state.refs.length) {
       await actions.uploadRefs();
-      const turnRefs = state.refs.map(r => ({ id: r.id || '', name: r.name, kind: r.kind, url: r.url || '' }));
-      state.agentTurns.push({ role: 'user', content: '', refs: turnRefs });
-      actions.persistConversation();
-      scroll();
-      actions.toast('已记录参考，补充想法后即可开始创作');
+      const committed = committedIds();
+      const turnRefs = state.refs
+        .filter(r => !committed.has(r.id))
+        .map(r => ({ id: r.id || '', name: r.name, kind: r.kind, url: r.url || '' }));
+      if (turnRefs.length) {
+        actions.ensureSession();
+        state.agentTurns.push({ role: 'user', content: '', refs: turnRefs });
+        actions.persistConversation();
+        scroll();
+        actions.toast('已记录参考，补充想法后即可继续创作');
+      } else {
+        actions.toast('参考已在对话中，请输入想法');
+      }
     }
     return;
   }
-  // 首轮才带参考文件；继续对话时只传上次的对话（作为上下文），不传参考/生成的视频
+  // 是否首轮：首轮不重复携带历史；其后的每一轮都把「完整对话」作为上下文传回智能体
   const isFirstTurn = state.agentTurns.length === 0;
-  const priorConversation = state.agentTurns
-    .filter(t => t.content && String(t.content).trim())
-    .slice(-14)
-    .map(t => ({ role: t.role, content: t.content }));
   actions.ensureSession();               // 当前对话 + sessionId
-  // 参考先上传到后端缓存拿稳定 id（幂等），随用户气泡快照落盘：刷新/重开后气泡里的参考仍能展示、追溯
+  // 参考先上传到后端缓存拿稳定 id（幂等）；本轮只快照「新加入」的参考（已入对话的参考不重复出现在气泡里）
   await actions.uploadRefs();
-  const turnRefs = state.refs.map(r => ({ id: r.id || '', name: r.name, kind: r.kind, url: r.url || '' }));
+  const committed = committedIds();
+  const turnRefs = state.refs
+    .filter(r => !committed.has(r.id))
+    .map(r => ({ id: r.id || '', name: r.name, kind: r.kind, url: r.url || '' }));
   state.agentTurns.push({ role: 'user', content, refs: turnRefs });
   actions.persistConversation();         // 用户消息先落盘
   running.value = true;
+  state.agentRunning = true;
   phase.value = 'thinking';
   errMsg.value = '';
   pushProc('start', '开始分析');
   scroll();
 
+  // 完整对话上下文：全部轮次（不再截断），每轮附带该轮用户消息的参考（名称/类型，不含文件本体）；
+  // 生成结果（视频 = 输出）不在这里出现——它不是下一步对话的输入
+  const priorConversation = state.agentTurns
+    .filter(t => t.content && String(t.content).trim())
+    .map(t => ({
+      role: t.role,
+      content: t.content,
+      refs: t.role === 'user' ? (t.refs || []).map(r => ({ name: r.name, kind: r.kind })) : []
+    }));
   const body = {
     sessionId: state.agentSessionId,
     content,
     // 把配置栏信息同步给智能体（时长 / 分辨率 / 画幅 / 质量 / 步数），它不得再问这些
     config: `时长 ${state.duration} 秒；分辨率 ${state.resolution}（${state.width}×${state.height}）；画幅比例 ${state.aspectRatio}；生成质量 ${state.quality}（${state.steps} 步）`,
-    // 每轮都带上当前参考（名称/类型，不含文件），便于中途纠正模式意图（如「不是首图，是角色参考」）
+    // 每轮都带上当前全部参考（名称/类型，不含文件），便于中途纠正模式意图（如「不是首图，是角色参考」）
     refs: state.refs.map(r => ({ name: r.name, kind: r.kind })),
-    // 首轮不重复带历史；续聊带上上次对话
-    ...(isFirstTurn ? {} : { conversation: [...priorConversation, { role: 'user', content }] })
+    // 告知智能体「上一步生成的成片（可复用参考）」：链式创作（如先白模、后渲染）由智能体判断是否使用
+    lastGenerated: state.lastGenRefId ? { hasRef: true, prompt: state.lastGenPrompt || '' } : null,
+    // 首轮不重复带历史；续聊带上完整上下文（含每轮参考、不含生成输出视频）
+    ...(isFirstTurn ? {} : { conversation: priorConversation })
   };
   try {
     const resp = await fetch('/api/agent/chat', {
@@ -260,16 +307,10 @@ async function startTurn(content) {
     phase.value = 'error';
   }
   running.value = false;
+  state.agentRunning = false;
   if (phase.value === 'thinking') phase.value = 'done';
   actions.persistConversation();         // 整轮结束统一落盘（含对话结果）
   scroll();
-}
-
-function sendReply() {
-  const v = reply.value.trim();
-  if (!v || running.value) return;
-  reply.value = '';
-  startTurn(v);
 }
 
 function retry() {
@@ -286,7 +327,10 @@ function autoGenerate(res) {
   if (res.prompt) {
     // 锚定当前这条智能体回复：生成结果作为该条消息的一部分显示在对话里
     const anchor = state.agentTurns[state.agentTurns.length - 1];
-    actions.generate(res.prompt, anchor);
+    actions.generate(res.prompt, anchor, false, {
+      refSelection: res.refSelection,
+      useGenerated: res.useGenerated
+    });
   } else actions.toast('智能体未给出可用的优化提示词，可直接在下方继续对话');
 }
 // ---- 深度视频（DA3 工具）：智能体建议生成 → 用户确认后调度；完成后可加入参考引导后续生成 ----
@@ -323,6 +367,15 @@ function currentResult() {
   }
   return null;
 }
+// 底部状态条只在「确有可提示内容」时渲染，避免空闲/完成时白占一行高度：
+// 有澄清问题待答 / 出错可重试 / 智能体分析中 / 视频生成中
+const footVisible = computed(() => {
+  if (!state.agentActive) return false;
+  if (phase.value === 'asking' && currentResult()) return true;
+  if (phase.value === 'error') return true;
+  if (running.value || state.generating) return true;
+  return false;
+});
 // 点击预览 → 放大查看（播放器）；同时同步选中状态
 function openVideo(v) {
   if (!v || !v.url) return;
@@ -344,11 +397,16 @@ onMounted(() => {
   actions.ensureSession();
   window.addEventListener('keydown', onKey);
   if (!state.agentTurns.length) {
-    // 仅智能体对话（非 Manual 会话视图）挂载时自动以当前输入开始首轮
-    if (state.agentActive && state.prompt.trim()) {
-      const v = state.prompt.trim();
-      state.prompt = '';               // 交棒给上方对话线程，不留在底部输入框
-      startTurn(v);
+    // 智能体对话面板挂载时（首次进入 Agent）：自动消费底部常驻输入开始首轮；
+    // 只附加了参考、没打字 → 仅登记参考气泡（不发起智能体请求）
+    if (state.agentActive) {
+      if (state.prompt.trim()) {
+        const v = state.prompt.trim();
+        state.prompt = '';               // 交棒给上方对话线程，不留在底部输入框
+        startTurn(v);
+      } else if (state.refs.length) {
+        startTurn('');
+      }
     }
   } else {
     pushProc('restore', `已复原该对话（${state.agentTurns.length} 条消息）`);
@@ -429,6 +487,11 @@ defineExpose({ running, sendTurn });
               <div v-if="configSummary(t.result.configChanges)" class="rc-row rc-config">
                 <span class="rc-label">⚙ 参数已调整</span>
                 <div class="rc-prompt rc-config-val">{{ configSummary(t.result.configChanges) }}</div>
+              </div>
+              <!-- 智能体判断的参考策略：用哪些上传参考 / 是否串联上一步生成视频（链式创作） -->
+              <div v-if="refStrategySummary(t.result)" class="rc-row rc-config">
+                <span class="rc-label">↳ 参考策略</span>
+                <div class="rc-prompt rc-config-val">{{ refStrategySummary(t.result) }}</div>
               </div>
             </div>
 
@@ -511,25 +574,17 @@ defineExpose({ running, sendTurn });
       </div>
     </div>
 
-    <!-- 底部操作区：动作按钮 + 常驻「继续对话」输入框（仅智能体对话显示；Manual 用 Composer 底部输入条） -->
-    <div v-if="state.agentActive" class="agent-foot">
+    <!-- 底部状态条（不含输入框：Agent / Manual 统一用底部常驻输入条）。仅在确有状态提示时显示，空闲不占位 -->
+    <div v-if="footVisible" class="agent-foot">
       <div class="foot-actions">
         <template v-if="phase === 'asking' && currentResult()">
-          <span class="ask-hint">✋ 有 {{ (currentResult().questions || []).length }} 个澄清问题待回答，也可直接接着说</span>
+          <span class="ask-hint">✋ 有 {{ (currentResult().questions || []).length }} 个澄清问题待回答，在下方输入框回复即可继续</span>
         </template>
         <template v-else-if="phase === 'error'">
           <n-button size="small" type="primary" @click="retry">重试</n-button>
         </template>
         <span v-else-if="running" class="foot-hint">分析中…</span>
         <span v-else-if="state.generating" class="foot-hint">正在生成视频…</span>
-      </div>
-      <div class="ask-box">
-        <n-input ref="replyInputEl" v-model:value="reply" type="textarea" :autosize="{ minRows: 1, maxRows: 3 }"
-          :placeholder="phase === 'asking' ? '回答智能体的澄清问题，或补充你的想法…' : '继续与智能体对话（回车发送）…'"
-          :disabled="running" @keydown.enter.exact.prevent="sendReply" />
-        <n-button type="primary" :disabled="!reply.trim() || running" class="ask-send" @click="sendReply">
-          <n-icon :size="16"><SendOutline /></n-icon>
-        </n-button>
       </div>
     </div>
 
@@ -746,9 +801,6 @@ defineExpose({ running, sendTurn });
   font-size: 14px; cursor: pointer;
 }
 .video-modal-close:hover { background: color-mix(in srgb, var(--white) 28%, transparent); }
-.ask-box { display: flex; align-items: flex-end; gap: 8px; width: 100%; }
-.ask-box :deep(.n-input) { flex: 1; }
-.ask-send { flex: 0 0 auto; }
 .done-btns { display: flex; gap: 10px; }
 .foot-hint { font-size: 13px; color: var(--text4); }
 </style>
