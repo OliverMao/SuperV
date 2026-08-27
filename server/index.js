@@ -6,6 +6,7 @@ import { serveStatic } from './static.js';
 import { proxy } from './proxy.js';
 import { agentChat } from './agent.js';
 import { videoGenerate, serveVideoResult, serveVideoPoster, serveVideoTask } from './video.js';
+import { depthGenerate, serveDepthTask, serveDepthResult, serveDepthHealth } from './depthvideo.js';
 import { uploadRef, serveRef } from './refs.js';
 import { listLoginVideos, serveLoginVideo, initLoginVideos } from './loginpage.js';
 import {
@@ -61,6 +62,23 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathOnly.startsWith('/api/video/result/')) {
       return serveVideoResult(req, res, pathOnly.slice('/api/video/result/'.length));
+    }
+
+    // 深度视频（DA3 工具接口，简单契约：原始视频进 → 原始视频出，帧率保持一致；异步任务：上传 → 轮询 → 下载）
+    // 上游是独立服务（CONFIG.depthService，默认 http://10.127.48.252:31785，GET /help 看说明）。
+    // 后端拿到参考视频(缓存 id)后转发上游创建任务，后台轮询上游并自动下载输出视频；
+    // 输出视频（原始视频，帧率与输入一致）会登记为可复用参考 ref_id，前端经用户同意后可加入参考列表，作为后续引导生成。
+    //   POST /api/depth/generate          提交：{ ref_id } → { taskId, jobId }
+    //   GET  /api/depth/tasks/:taskId     查询进度/结果（queued/running/done/error + results）
+    //   GET  /api/depth/result/<taskId>/<file>  交付已下载产物（Range 断点续传）
+    //   GET  /api/depth/health            上游健康检查
+    if (pathOnly === '/api/depth/generate' && method === 'POST') return depthGenerate(req, res);
+    if (pathOnly === '/api/depth/health' && method === 'GET') return serveDepthHealth(req, res);
+    if (pathOnly.startsWith('/api/depth/tasks/')) {
+      return serveDepthTask(req, res, decodeURIComponent(pathOnly.slice('/api/depth/tasks/'.length)));
+    }
+    if (pathOnly.startsWith('/api/depth/result/')) {
+      return serveDepthResult(req, res, pathOnly.slice('/api/depth/result/'.length));
     }
 
     // 登录页背景视频（仅循环播放压缩版，支持 Range）

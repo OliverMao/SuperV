@@ -1,0 +1,70 @@
+# =====================================================================
+# DA3 深度视频服务 —— 整体依赖（自研实现，不再依赖官方 DA3-Streaming）
+#
+# 安装顺序建议：
+#   1) 先按官方装 CUDA 版 torch（见注①）
+#   2) pip install -r requirements.txt   —— 安装下面除 torch 外的其余依赖
+#
+# 说明：
+#   · 服务本体（FastAPI + 自研 depth_video.py）依赖：本文件标注「[服务]」的部分
+#   · 深度模型（depth_anything_3 包）所需：其余标注「[模型]」的部分
+#   · `-e ../Depth-Anything-3` 会把模型的 pyproject 依赖一并带进来；
+#     显式再列一遍是防止它漏装（pyproject 的 deps 并不完整）
+# =====================================================================
+
+# 注①：CUDA torch 请用官方 wheel 单独安装（勿用本文件里的标记），例如：
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+# 本文件里的 torch>=2 只是兜底标记（已装时可忽略）
+
+# ---------------------------------------------------------------------
+# [服务] HTTP 服务 + 编排
+# ---------------------------------------------------------------------
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
+PyYAML>=6.0
+requests>=2.28
+# 注：视频抽帧/编码依赖系统 ffmpeg / ffprobe 在 PATH（非 pip 依赖，勿用 ffmpeg-python）
+
+# ---------------------------------------------------------------------
+# [模型] 深度学习核心（depth_video.py 直接使用）
+# ---------------------------------------------------------------------
+torch>=2.0
+torchvision
+numpy<2                     # depth-anything-3 要求 numpy<2
+safetensors                 # 权重加载（model.safetensors）
+einops
+omegaconf
+addict
+huggingface_hub
+xformers                    # 加速 attention；非 CUDA 环境可注释掉
+
+# ---------------------------------------------------------------------
+# [模型] 图像 / 几何 / 点云（depth_anything_3 代码 import 到）
+# ---------------------------------------------------------------------
+opencv-python
+pillow
+pillow_heif
+imageio
+scipy
+scikit-learn
+tqdm
+open3d
+pycolmap
+trimesh
+plyfile
+evo
+e3nn
+moviepy==1.0.3
+typer>=0.9.0
+
+# ---------------------------------------------------------------------
+# [模型] 本地包：Depth-Anything-3（提供 depth_anything_3.api.DepthAnything3）
+# ---------------------------------------------------------------------
+-e ./Depth-Anything-3
+
+# ---------------------------------------------------------------------
+# [可选] 官方 gradio 演示（服务用不到；需要跑官方 app 时才开）
+# ---------------------------------------------------------------------
+# gradio>=5
+# gsplat @ git+https://github.com/nerfstudio-project/gsplat.git@0b4dddf04cb687367602c01196913cde6a743d70

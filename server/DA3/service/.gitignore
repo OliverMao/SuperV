@@ -1,0 +1,4 @@
+# DA3 video service working dirs
+/var/
+__pycache__/
+*.pyc

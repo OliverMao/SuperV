@@ -207,5 +207,17 @@ grep -rniE "#[0-9a-f]{3,8}\b|rgba?\s*\(|hsl\s*\(" src \
 | 基础 | output(输出) | `nodes/output/` |
 | 增强 | resize(尺寸调整) | `nodes/process-resize/` |
 | 增强 | color(色彩调整) | `nodes/process-color/` |
+| 增强 | depth(深度视频) | `nodes/process-depth/` |
+
+> **深度视频节点**（`process-depth`，增强系列）：参考视频 → **灰度深度视频**（速度优先）。
+> 走后端异步工具接口 `/api/depth/*`（详见 `server/depthvideo.js` 与本地 DA3 服务 `server/DA3/`）。
+> 节点正文「预处理」：先探 DA3 /health（2.5s 超时）——
+> · **在线** → DA3 **快速深度模式**：只跑逐 chunk 前向 + 逐帧 depth 落盘（砍点对齐/回环/点云/位姿），
+>    并把逐帧深度归一化为**灰度深度视频** output.mp4（帧率=抽帧帧率，时长与输入一致）；
+> · **离线/失败** → 瞬时直通：直接把参考视频登记为结果，秒级完成、不阻塞工作流。
+> 完成后用 xgplayer（与「视频参考」组件一致）在节点上直接播放查看；之后 `runWorkflow` 若节点已处理完成
+> （`status=done` + 有效 `resultUrl` + 已登记参考）则直接复用缓存，不再重复等待。
+> 输出视频自动写入节点 `data.files`（kind=video）；若再接「视频生成·视频」端口，即作为**引导参考**参与后续生成。
+> 「视频参考→深度视频」连线由 `input-video` 节点的 link 放行。
 
 照着最接近你需求的现有节点复制一份,改 `id/meta/ports/link/data` 与正文/面板,最快。

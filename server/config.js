@@ -47,6 +47,16 @@ export const CONFIG = {
   // 登录页背景视频（用户提供的大体积原片 + ffmpeg 压缩后的 _web 版，循环播放用压缩版）
   loginVideoDir: path.join(__dirname, 'data', 'loginPageVideo'),
 
+  // DA3 深度视频服务（简单契约：原始视频进 → 原始视频出，帧率保持一致；异步任务）。
+  // 流程：POST <base>/api/video/process 上传原始视频（仅 file）→ 返回 job_id →
+  //       轮询 <base>/api/jobs/{job_id} → 下载 <base>/api/jobs/{job_id}/download（输出视频）
+  depthService: (process.env.DEPTH_SERVICE || 'http://10.127.48.252:31785').replace(/\/+$/, ''),
+  // 深度视频输出落盘（任务完成自动从上游下载，随任务 TTL 清理）
+  depthDir: path.join(__dirname, 'data', 'depth'),
+  depthTtlMs: 24 * 60 * 60 * 1000,
+  // DA3 任务轮询间隔（ms）
+  depthPollMs: Number(process.env.DEPTH_POLL_MS || 2000),
+
   // 历史对话 / 资产 JSON 存储（仅用于首次启动一次性迁移到数据库；迁移完成后转 .bak 备份）
   dataDir: path.join(__dirname, 'data'),
   convFile: path.join(__dirname, 'data', 'conversations.json'),

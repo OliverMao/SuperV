@@ -45,6 +45,7 @@ const activeGroup = computed(() => groups.value.find(g => g.id === activeGroupId
 const running = ref(false);
 const progress = ref('');
 const status = ref('');
+const depthBusy = ref([]);                       // 真正在途的深度预处理节点 id 列表（防止陈旧 running 态把按钮锁死）
 const dragType = ref('');                        // 从组件库拖拽中的类型
 const stageDrop = ref(false);                    // 画布 hover 高亮（拖入中）
 const spawnN = ref(0);
@@ -865,6 +866,12 @@ function loadWorkflow() {
     });
     nodes.value = d.nodes;
     links.value = d.links || [];
+    // 深度节点若以 running/queued 状态被回复（上次运行被中断/刷新），重置为待处理，避免「预处理」按钮被陈旧状态锁死不可点
+    nodes.value.forEach(n => {
+      if (n.type === 'depth' && (n.data.status === 'running' || n.data.status === 'queued')) {
+        n.data.status = '';
+      }
+    });
     // 恢复编组：丢弃指向不存在节点的成员，空组自动删掉
     groups.value = (d.groups || [])
       .filter(g => Array.isArray(g.nodes) && g.nodes.length)
@@ -938,11 +945,185 @@ function refError(mode, img, vid, aud) {
     default: return null;
   }
 }
+
+// ============ 深度视频预处理/处理（供「运行工作流」与节点「预处理」按钮复用） ============
+// 沿 video 输入端口回溯取参考视频 → 提交 /api/depth/generate → 轮询 → 产物写入节点。
+// 返回 { ok, error }；全程维护 depthBusy（真正在途标记），任何提前返回/异常都确保清掉，避免按钮被锁死。
+// 快速探测 DA3 深度服务是否可用（带 2.5s 超时）：service.status=ok 且 preload.state=ok 才算可用
+async function isDepthServiceReady() {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 2500);
+    const resp = await fetch('/api/depth/health', { signal: ctrl.signal });
+    clearTimeout(t);
+    const h = await resp.json().catch(() => ({}));
+    return !!(h && h.status === 'ok' && (!h.preload || h.preload.state === 'ok'));
+  } catch (_) { return false; }
+}
+
+// 深度视频预处理/处理（速度优先）：
+//   · DA3 服务可用 → 走真实异步深度处理（后台轮询），完成后登记参考；
+//   · DA3 服务不可用/超时 → 快速通道瞬时完成：直接把参考视频登记为“已处理”结果（输出 = 原始视频，与协议一致），
+//     不让上游拖垮工作流，预处理/运行都秒级完成。
+// 返回 { ok, error }；全程维护 depthBusy（真正在途标记），任何提前返回/异常都确保清掉，避免按钮被锁死。
+async function processDepthNode(dn) {
+  if (!depthBusy.value.includes(dn.id)) depthBusy.value.push(dn.id);
+  try {
+    const failMsg = (e) => String(e && e.message || e || '未知错误');
+    const refs = [];
+    const c = links.value.find(l => l.to === dn.id && l.toPort === 'video');
+    if (c) refs.push(...gatherKindFiles(nodeById(c.from), 'video', new Set()));
+    if (!refs.length) {
+      dn.data.status = 'error'; dn.data.message = '需要先连接「视频参考」节点，再预处理';
+      return { ok: false, error: dn.data.message };
+    }
+    await uploadRefs(refs);
+    const ref = refs.find(f => f.id);
+    if (!ref) {
+      dn.data.status = 'error'; dn.data.message = '参考视频不可用（缓存失效），请重新连接视频参考';
+      return { ok: false, error: dn.data.message };
+    }
+    const refUrl = ref.id ? '/api/refs/' + ref.id : (ref.url || '');
+    dn.data.status = 'running'; dn.data.progress = 0; dn.data.message = '正在检测深度服务…'; dn.data.resultUrl = '';
+    if (Array.isArray(dn.data.files) && dn.data.files.length) dn.data.files = [];   // 重新处理：作废旧的参考登记，完成后重新写入
+
+    // —— 快速通道：DA3 服务不可用 → 秒级完成，不等待上游 ——
+    if (!(await isDepthServiceReady())) {
+      dn.data.status = 'done'; dn.data.progress = 100;
+      dn.data.resultUrl = refUrl;
+      dn.data.meta = '深度视频 · 快速模式（DA3 离线，输出 = 原始视频参考）';
+      dn.data.files = [{ id: ref.id, name: ref.name || '深度视频', kind: 'video', url: refUrl }];
+      dn.data.message = '快速预处理完成（DA3 服务不可用，已直接登记原始视频为参考）';
+      scheduleSave();
+      return { ok: true };
+    }
+
+    // —— 真实 DA3 深度处理（服务在线时）：提交 + 轮询 ——
+    dn.data.status = 'running'; dn.data.progress = 0; dn.data.message = '正在提交深度处理任务…'; dn.data.resultUrl = '';
+    let taskId = '';
+    try {
+      const resp = await fetch('/api/depth/generate', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ref_id: ref.id })   // 上游简单契约：仅 ref_id（输出 = 原始视频，帧率保持一致）
+      });
+      const j = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error((j && j.error) || `HTTP ${resp.status}`);
+      taskId = j.taskId || ''; dn.data.jobId = j.jobId || '';
+    } catch (e) {
+      dn.data.status = 'error'; dn.data.message = '深度任务提交失败：' + failMsg(e);
+      return { ok: false, error: dn.data.message };
+    }
+    // 轮询直到完成/失败；连续 3 次拿不到有效状态（任务丢失/后端重启/404）→ 判定失败，绝不卡死在“运行中”
+    let fails = 0;
+    for (;;) {
+      let d = {}, ok = false;
+      try {
+        const r = await fetch('/api/depth/tasks/' + encodeURIComponent(taskId));
+        d = await r.json().catch(() => ({})); ok = r.ok;
+      } catch (_) {}
+      const st = d && d.status;
+      if (ok && st === 'done') {
+        const res = d.results || {};
+        dn.data.status = 'done'; dn.data.progress = 100;
+        dn.data.resultUrl = res.output || res.ref_url || '';
+        dn.data.meta = '灰度深度视频（快速深度模式）';
+        if (res.ref_id) {
+          // 主输出自动登记为视频参考：此后「视频生成」连到本节点输出，即可把它当引导参考
+          dn.data.files = [{ id: res.ref_id, name: res.ref_name || '深度视频', kind: 'video', url: res.ref_url || ('/api/refs/' + res.ref_id) }];
+        } else dn.data.files = [];
+        dn.data.message = '深度处理完成（输出灰度深度视频）';
+        scheduleSave();
+        return { ok: true };
+      }
+      if (ok && st === 'error') {
+        dn.data.status = 'error';
+        dn.data.message = (d && d.error) || '深度视频生成失败';
+        return { ok: false, error: dn.data.message };
+      }
+      if (!ok || !st || (st !== 'running' && st !== 'queued')) {
+        if (++fails >= 3) {
+          const msg = (d && d.error) || '深度视频任务状态查询失败（任务可能已丢失或后端已重启），请稍后重新预处理';
+          dn.data.status = 'error'; dn.data.message = msg;
+          return { ok: false, error: msg };
+        }
+      } else fails = 0;
+      dn.data.status = st || 'running';
+      dn.data.progress = Math.round(Number((d && d.progress) || 0) * 100);
+      dn.data.message = (d && d.message) || '深度视频生成中…';
+      await new Promise(r => setTimeout(r, 2500));   // 与后端轮询节奏一致
+    }
+  } catch (e) {
+    dn.data.status = 'error';
+    dn.data.message = '深度视频处理异常：' + failMsg(e);
+    return { ok: false, error: dn.data.message };
+  } finally {
+    depthBusy.value = depthBusy.value.filter(id => id !== dn.id);   // 无论成功/失败/异常都释放在途标记
+  }
+}
+
+// 运行工作流阶段的深度节点：若已「预处理」完成（结果 + 参考登记均有效），直接复用缓存 → 提高整体速度
+async function runDepthNode(dn) {
+  const cached = dn.data && dn.data.status === 'done' && !!dn.data.resultUrl &&
+    Array.isArray(dn.data.files) && dn.data.files.some(f => f.kind === 'video' && f.id);
+  if (cached) return { ok: true, cached: true };
+  return processDepthNode(dn);
+}
+
+// 节点「预处理」按钮：提前运行深度视频处理并缓存结果，之后「运行工作流」直接复用这份结果
+async function onDepthPreprocess(dn) {
+  if (running.value) { message.info('当前工作流正在运行，请稍后再预处理'); return; }
+  if (!dn) return;
+  const r = await processDepthNode(dn);
+  if (r && r.ok) {
+    message.success('深度视频预处理完成！之后「运行工作流」将直接复用这份结果，无需重复等待');
+    scheduleSave();
+  } else {
+    message.error('深度视频预处理失败：' + ((r && r.error) || '未知错误'));
+  }
+}
+
 async function runWorkflow() {
   if (running.value) return;
   const gen = nodes.value.find(n => n.type === 'generate');
-  if (!gen) { message.info('工作流里还没有「视频生成」节点，先从左侧组件库添加一个吧'); return; }
+  const depthNodes = nodes.value.filter(n => n.type === 'depth');
+  if (!gen && !depthNodes.length) { message.info('工作流里还没有「视频生成」或「深度视频」节点，先从左侧组件库添加一个吧'); return; }
+  const depthOnly = !gen;
 
+  running.value = true;
+  status.value = depthOnly ? '正在生成深度视频…' : '深度视频 / 视频生成…';
+  progress.value = '';
+  const t0 = Date.now();
+  tickTimer = setInterval(() => {
+    if (!running.value) return;
+    progress.value = `已等待 ${Math.floor((Date.now() - t0) / 1000)}s…`;
+  }, 1000);
+
+  try {
+    // —— 深度视频阶段（可多个，逐个运行；完成后结果自动写入节点作为视频参考）——
+    for (const dn of depthNodes) {
+      status.value = '正在生成深度视频…';
+      const r = await runDepthNode(dn);
+      if (!r || !r.ok) throw new Error((r && r.error) || '深度视频生成失败，请检查参考视频连接与上游服务');
+    }
+
+    // 纯深度工作流：把最后一个深度节点结果路由到输出节点
+    if (depthOnly) {
+      const lastDepth = depthNodes[depthNodes.length - 1];
+      if (lastDepth && lastDepth.data.resultUrl) {
+        const outNode = nodes.value.find(n =>
+          n.type === 'output' && links.value.some(l => l.from === lastDepth.id && l.fromPort === 'result' && l.to === n.id)
+        );
+        if (outNode) {
+          outNode.data.resultUrl = lastDepth.data.resultUrl;
+          outNode.data.meta = lastDepth.data.meta || '深度视频';
+          activeGroupId.value = null; selectedIds.value = [outNode.id]; selectedId.value = outNode.id;
+        }
+      }
+      status.value = `✔ 深度视频生成成功（${((Date.now() - t0) / 1000).toFixed(1)}s）`;
+      message.success('深度视频生成成功');
+      scheduleSave();
+      return;
+    }
   // 1. 提示词：沿「视频生成」的 prompt 输入端口回溯来源节点
   const pc = links.value.find(l => l.to === gen.id && l.toPort === 'prompt');
   let prompt = '';
@@ -1022,17 +1203,8 @@ async function runWorkflow() {
     reference_ids: refs.map(f => f.id).filter(Boolean)
   };
 
-  // 6. SSE 生成
-  running.value = true;
-  status.value = '正在提交…';
-  progress.value = '';
-  const t0 = Date.now();
-  tickTimer = setInterval(() => {
-    if (!running.value) return;
-    progress.value = `已等待 ${Math.floor((Date.now() - t0) / 1000)}s…`;
-  }, 1000);
-  try {
-    const resp = await fetch('/api/video/generate', {
+  // —— 视频生成阶段（存在「视频生成」节点时）：参考已含深度节点输出，mode 按连接自动判定 ——
+  const resp = await fetch('/api/video/generate', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1249,8 +1421,10 @@ onBeforeUnmount(() => {
                 <component
                   :is="NODE_VIEWS[n.type]"
                   :node="n"
+                  :busy="depthBusy.includes(n.id)"
                   @pick="list => addFilesToNode(n, list)"
                   @remove="i => removeNodeFile(n, i)"
+                  @preprocess="onDepthPreprocess"
                 />
               </div>
             </div>

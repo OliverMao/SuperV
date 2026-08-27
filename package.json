@@ -27,5 +27,19 @@
     "@vitejs/plugin-vue": "^5.2.1",
     "concurrently": "^10.0.5",
     "vite": "^5.4.11"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "sqlite3"
+    ],
+    "supportedArchitectures": {
+      "os": [
+        "win32",
+        "linux"
+      ],
+      "cpu": [
+        "x64"
+      ]
+    }
   }
 }

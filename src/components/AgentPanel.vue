@@ -142,19 +142,27 @@ function tryParse(text) {
         prompt: String(o.optimized_prompt || ''),
         questions,
         notes: String(o.notes || ''),
-        configChanges: parseConfigChanges(o)   // 智能体按用户要求直接改生成参数
+        configChanges: parseConfigChanges(o),   // 智能体按用户要求直接改生成参数
+        depth: o.depth_video === true            // 用户要求把参考视频加工成深度视频作引导参考
       };
       const cur = state.agentTurns[state.agentTurns.length - 1];
       if (cur && cur.role === 'assistant') cur.result = res;
       // 生成参数调整立即可用（即使还有澄清问题也先改好，下一轮生成直接生效）
       if (Object.keys(res.configChanges).length) applyAgentConfig(res);
       phase.value = questions.length ? 'asking' : 'done';
-      pushProc('解析', `推荐模式 ${MODES[o.mode].label}，问题 ${questions.length} 个`);
+      pushProc('解析', `推荐模式 ${MODES[o.mode].label}${res.depth ? '，含深度视频计划' : ''}，问题 ${questions.length} 个`);
       // 智能体随方案一起给出的标题总结 → 更新当前对话标题（尊重用户手动命名）
       const t = String(o.title || '').trim();
       if (t) actions.applyAgentTitle(t);
-      // 没有问题 → 直接用智能体的优化提示词与推荐模式生成（不再需要「应用并生成」按钮）
-      if (!questions.length) autoGenerate(res);
+      if (!questions.length) {
+        if (res.depth) {
+          // 智能体建议先生成参考视频的深度版本作为引导参考：等用户确认（用户同意）再调度
+          pushProc('深度视频', '智能体建议生成深度视频作为引导参考（等待用户确认）');
+          return true;
+        }
+        // 没有问题 → 直接用智能体的优化提示词与推荐模式生成（不再需要「应用并生成」按钮）
+        autoGenerate(res);
+      }
       return true;
     }
   } catch (e) {}
@@ -281,6 +289,32 @@ function autoGenerate(res) {
     actions.generate(res.prompt, anchor);
   } else actions.toast('智能体未给出可用的优化提示词，可直接在下方继续对话');
 }
+// ---- 深度视频（DA3 工具）：智能体建议生成 → 用户确认后调度；完成后可加入参考引导后续生成 ----
+function doDepth() {
+  if (state.depthGenerating) return;
+  actions.depthGenerate();   // 简单契约：DA3 深度处理，输出原始视频（帧率与原始一致）
+}
+function skipDepth() {
+  const cur = currentResult();
+  if (cur) cur.depth = false;   // 用户选择跳过，卡片收起
+}
+function useDepthRef() {
+  actions.clearDepth();         // 收起卡片
+}
+function attachDepthRef(andGen) {
+  const ok = actions.addDepthRef();
+  if (!ok) return;
+  if (andGen) {
+    // 深度视频已加入参考（kind=video）→ 直接按智能体已给出的方案引导生成
+    const cur = currentResult();
+    if (cur && cur.prompt) autoGenerate(cur);
+  }
+  state.depthReady = null;      // 卡片收起
+}
+function depthPct() {
+  const p = state.depthTask && state.depthTask.progress;
+  return Number.isFinite(Number(p)) ? Math.round(Number(p) * 100) : 0;
+}
 function currentResult() {
   const arr = state.agentTurns;
   for (let i = arr.length - 1; i >= 0; i--) {
@@ -396,6 +430,40 @@ defineExpose({ running, sendTurn });
                 <span class="rc-label">⚙ 参数已调整</span>
                 <div class="rc-prompt rc-config-val">{{ configSummary(t.result.configChanges) }}</div>
               </div>
+            </div>
+
+            <!-- 深度视频（DA3 工具）：智能体建议生成引导参考 → 用户确认后调度 → 轮询进度 → 完成后可加入参考 -->
+            <div v-if="t.result && t.result.depth && !state.depthGenerating && !state.depthReady" class="depth-card">
+              <div class="depth-title">🎞️ 智能体建议：先对参考视频做 DA3 深度处理（<b>输出原始视频，帧率与原始一致</b>），作为后续引导生成的参考</div>
+              <div class="depth-btns">
+                <n-button size="small" type="primary" :disabled="state.depthGenerating" @click="doDepth">同意 · 开始深度处理</n-button>
+                <n-button size="small" quaternary @click="skipDepth">跳过</n-button>
+              </div>
+              <div class="depth-tip">生成后经你确认加入参考，即作为视频/混合模式的引导参考参与后续生成。上游服务异步处理，任务可在后台继续进行。</div>
+            </div>
+            <div v-if="state.depthGenerating" class="depth-card depth-running">
+              <div class="depth-title">
+                🎞️ DA3 深度处理中…
+                <span class="depth-st" :class="'st-' + (state.depthTask && state.depthTask.status)">{{ state.depthTask && state.depthTask.status }}</span>
+              </div>
+              <div class="depth-bar">
+                <div class="depth-bar-fill" :style="{ width: depthPct() + '%' }"></div>
+              </div>
+              <div class="depth-msg">{{ (state.depthTask && state.depthTask.message) || '已等待…' }}（{{ depthPct() }}%）</div>
+              <div v-if="state.depthReady" class="depth-tip">✅ 处理完成，可在生成完成后立即作为参考。</div>
+            </div>
+            <div v-if="state.depthReady && !state.depthGenerating" class="depth-card depth-done">
+              <div class="depth-title">✅ 深度处理完成 · 输出原始视频（<b>{{ state.depthReady.ref_name }}</b>，帧率与原始一致）</div>
+              <div v-if="state.depthReady.outputUrl" class="depth-preview" title="深度视频预览" @click="openVideo({ url: state.depthReady.outputUrl })">
+                <VideoThumb :url="state.depthReady.outputUrl" class="depth-video" />
+                <span class="depth-play">▶</span>
+              </div>
+              <div class="depth-btns">
+                <n-button size="small" type="primary" @click="attachDepthRef(true)">加入参考 · 按方案引导生成</n-button>
+                <n-button size="small" secondary @click="attachDepthRef(false)">仅加入参考</n-button>
+                <n-button size="small" quaternary @click="useDepthRef">忽略</n-button>
+              </div>
+              <div class="depth-tip">「按方案引导生成」：把深度视频加入参考后，立即用智能体本轮优化好的提示词生成（mode 自动判定为 video / mixed，深度视频即为引导参考）。若想补充说明，点「仅加入参考」，稍后在输入框继续对话。</div>
             </div>
 
             <!-- 生成结果视频：100px 高的小预览，点击放大查看/播放 -->
@@ -593,6 +661,33 @@ defineExpose({ running, sendTurn });
 .rc-notes { font-size: 12px; color: var(--text4); border-top: 1px solid var(--border-inner); padding-top: 6px; }
 .rc-config { border-top: 1px solid var(--border-inner); padding-top: 6px; }
 .rc-config .rc-config-val { color: var(--accent); font-size: 12px; }
+
+/* 深度视频（DA3）卡片：智能体建议 → 用户确认 → 轮询进度 → 加入参考 */
+.depth-card {
+  margin-top: 14px; background: var(--surface3); border: 1px solid var(--border-soft); border-radius: 10px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; width: 100%;
+}
+.depth-card.depth-running { border-color: var(--accent-border); }
+.depth-card.depth-done { border-color: color-mix(in srgb, var(--success) 40%, var(--border-soft)); }
+.depth-title { font-size: 13px; color: var(--text2); line-height: 1.6; }
+.depth-st { font-size: 11px; padding: 1px 7px; border-radius: 99px; color: var(--text4); background: var(--surface-hover); }
+.depth-st.st-done { color: var(--success); }
+.depth-st.st-error { color: var(--danger); }
+.depth-btns { display: flex; gap: 10px; }
+.depth-tip { font-size: 11px; color: var(--text5); line-height: 1.6; }
+.depth-bar { height: 6px; border-radius: 3px; background: var(--surface2); overflow: hidden; }
+.depth-bar-fill {
+  height: 100%; border-radius: 3px; transition: width .4s ease;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 60%, transparent), var(--accent));
+}
+.depth-msg { font-size: 12px; color: var(--text4); }
+.depth-preview { position: relative; cursor: pointer; border-radius: 8px; overflow: hidden; }
+.depth-preview :deep(.vthumb) { max-height: 90px; border-radius: 6px; object-fit: contain; }
+.depth-play {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  font-size: 20px; color: color-mix(in srgb, var(--white) 90%, transparent);
+  text-shadow: 0 1px 5px color-mix(in srgb, var(--black) 70%, transparent); pointer-events: none;
+}
 
 .proc { display: flex; flex-direction: column; gap: 6px; }
 .proc-title { font-size: 11px; color: var(--text6); }

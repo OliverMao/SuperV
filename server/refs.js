@@ -24,8 +24,30 @@ export function readRefMeta(id) {
   try { return JSON.parse(fs.readFileSync(refMetaFile(id), 'utf8')); }
   catch (_) { return { id, name: 'ref', kind: 'image', contentType: 'application/octet-stream' }; }
 }
+// 取回缓存的参考文件二进制（供深度视频等后台任务复用；不存在返回 null）
+export function readRefBuffer(id) {
+  return refExists(id) ? fs.readFileSync(refDataFile(id)) : null;
+}
 export function missingRefIds(ids) {
   return (ids || []).filter(id => !refExists(id));
+}
+
+// 把二进制内容按内容哈希缓存为参考文件（上传 / 深度视频产物等共用入口）。
+// 同一内容重复 → 命中同一 id，天然去重。返回 { id, name, kind }；buf 为空返回 null。
+export function cacheRefBuffer(buf, opts = {}) {
+  if (!buf || !buf.length) return null;
+  const id = crypto.createHash('sha256').update(buf).digest('hex');
+  const name = String(opts.name || 'ref').slice(0, 240);
+  const kind = opts.kind || 'image';
+  fs.writeFileSync(refDataFile(id), buf);
+  fs.writeFileSync(refMetaFile(id), JSON.stringify({
+    id, name, kind,
+    contentType: opts.contentType || 'application/octet-stream',
+    size: buf.length, createdAt: Date.now()
+  }));
+  cleanupRefs();
+  log(`[refs] cached ${id} ${kind} ${buf.length}B`);
+  return { id, name, kind };
 }
 
 function cleanupRefs() {
@@ -67,15 +89,8 @@ export async function uploadRef(req, res) {
   }
   const buf = Buffer.concat(chunks);
   if (!buf.length) return sendJson(res, 400, { error: '空文件' });
-
-  const id = crypto.createHash('sha256').update(buf).digest('hex');
-  fs.writeFileSync(refDataFile(id), buf);
-  fs.writeFileSync(refMetaFile(id), JSON.stringify({
-    id, name, kind, contentType, size: buf.length, createdAt: Date.now()
-  }));
-  cleanupRefs();
-  log(`[refs] cached ${id} ${kind} ${buf.length}B`);
-  return sendJson(res, 200, { id, name, kind });
+  const meta = cacheRefBuffer(buf, { name, kind, contentType });
+  return sendJson(res, 200, meta);
 }
 
 // ===== GET /api/refs/<id>：交付缓存的参考文件（供复原会话展示缩略图/预览，带 Range）=====

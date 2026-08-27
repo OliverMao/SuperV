@@ -1,0 +1,40 @@
+# =====================================================================
+# DA3-Streaming HTTP service configuration
+# 简单契约：输入原始视频 → 输出「灰度深度视频」（自研实现，不再使用官方 DA3-Streaming 流程）
+# 流程：ffmpeg 抽帧 → 直接加载 Depth-Anything-3 模型逐 chunk 前向 → 每帧深度归一化为灰度 →
+#       ffmpeg 编码 output.mp4（灰度深度视频，帧率=抽帧帧率，时长与输入一致）
+# 砍掉官方 streaming 的对齐/回环/点云/位姿等全部复杂度 → 快、简单
+# 所有路径既支持绝对路径，也支持相对本文件所在目录(service/)的路径。
+# =====================================================================
+
+server:
+  host: "0.0.0.0"
+  port: 8600
+  max_upload_mb: 1024           # 单次上传视频上限（MB）
+  worker_concurrency: 1         # 同时运行任务数（模型占用 GPU/显存，常规部署保持 1）
+  keep_job_hours: 24            # 任务结束后保留产物的小时数，到期自动清理磁盘
+  allowed_extensions: [".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".flv"]
+
+# 深度模型（Depth-Anything-3）相关
+da3:
+  repo_root: "../Depth-Anything-3"                 # 仓库根目录（仅用于提供 depth_anything_3 包/src）
+  weights_dir: /workspace/s/yuanc/jzy/models/DA3/LARGE-1.1   # 权重目录（需 contain model.safetensors + config.json）
+  # GPU 选择：支持单卡 6 或 "cuda:6"，多卡池 "6,7"（并发时轮流分配）
+  gpu_id: 1
+  chunk_size: 16               # 模型前向批量（控显存；帧数多时调小，显存充裕可调大提吞吐）
+  preload_on_start: true       # 启动预加载：服务启动时跑一次 3 帧合成小任务，把模型加载进显存并校验权重/CUDA/显存（fail-fast）；首个任务会等预热完成
+
+# 视频输入/输出（均为内部参数，不通过接口暴露）
+video:
+  input_fps: null               # 抽帧帧率；null 表示"auto"：<=max_fps 用原帧率，否则用 max_fps
+  max_fps: 10                   # 自动模式下的抽帧上限（控制 GPU 时间与磁盘）
+  extract_scale: 640            # 抽帧宽度（scale=640:-2，保持宽高比）
+  extract_quality: 2            # 抽帧图片质量
+  output_mode: "depth_video"     # depth_video（默认，灰度深度视频）| original（全彩原视频重编码，旧契约）
+  video_crf: 18                 # 输出视频（灰度深度视频）x264 质量
+  video_preset: "medium"        # x264 编码速度
+
+# 清理策略
+cleanup:
+  keep_image_frames: false      # 保留抽取的原始帧目录（体积大，默认删）
+  keep_da3_results: true        # 保留灰度原始数据 depth.gray + depth_info.json（可下载，调试用）

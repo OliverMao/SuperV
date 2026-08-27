@@ -15,7 +15,7 @@ export default {
   },
   inputs: [],
   outputs: [{ key: 'out', label: '视频' }],
-  link: { 'video.out': ['generate.video'] },
+  link: { 'video.out': ['generate.video', 'depth.video'] },
   data: () => ({ files: [] }),
   view: NodeView,
   inspector: Inspector

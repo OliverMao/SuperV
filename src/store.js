@@ -175,7 +175,7 @@ function cloneTurn(t) {
     role: t.role,
     content: t.content || '',
     thinking: t.thinking || '',
-    result: t.result ? { mode: t.result.mode, prompt: t.result.prompt, questions: (t.result.questions || []).slice(), notes: t.result.notes || '', configChanges: Object.assign({}, (t.result.configChanges || {})), applied: !!t.result.applied } : null,
+    result: t.result ? { mode: t.result.mode, prompt: t.result.prompt, questions: (t.result.questions || []).slice(), notes: t.result.notes || '', configChanges: Object.assign({}, (t.result.configChanges || {})), applied: !!t.result.applied, depth: !!t.result.depth } : null,
     video: t.video ? { url: t.video.url || '', meta: t.video.meta || '' } : null,   // 生成结果挂在对应智能体消息上
     refs: (t.refs || []).map(r => ({ id: r.id || '', name: r.name || '', kind: r.kind || '', url: r.url || '' }))   // 用户消息附带的参考快照
   };
@@ -209,6 +209,10 @@ export const state = reactive({
   progressText: '',          // 生成中（SSE heartbeat）实时进度文案
   videoTaskId: '',           // 当前对话正在进行的生成任务 id（服务端登记；生成中刷新后可恢复/查询）
   videoAnchorIndex: -1,      // 任务对应的智能体消息下标（恢复完成后把视频挂回那条消息）
+  // ---- 深度视频（DA3 工具接口：参考视频 → DA3 深度处理，输出原始视频（帧率保持一致），可作引导参考）----
+  depthTask: null,           // { taskId, jobId, status: queued|running|done|error, progress, message, error, results }
+  depthGenerating: false,    // 深度视频任务是否进行中
+  depthReady: null,          // 完成后的结果摘要 { ref_id, ref_url, ref_name, outputUrl, taskId }，供「加入参考」
   resultVideoUrl: '',
   currentMeta: '',
   history: [],               // 当前对话的作品结果 { url, label, meta }
@@ -686,6 +690,93 @@ export const actions = {
     const p = state.pendingConfirm;
     state.pendingConfirm = null;
     if (ok && p) actions.generate(p.prompt, p.anchor, true);
+  },
+
+  // ---- 深度视频（DA3 工具接口，与视频生成同构）----
+  // 把当前已缓存参考视频提交给 DA3 服务（简单契约：原始视频进 → 原始视频出，帧率保持一致）；
+  // 输出视频由后端自动登记为参考（ref_id，kind=video），完成后可经用户确认加入参考列表，
+  // 作为后续「引导生成」的参考（此后智能体会把它视为 video 参考参与模式判定）。
+  async depthGenerate() {
+    if (state.depthGenerating) return;
+    const vids = state.refs.filter(r => r.kind === 'video' && r.id);
+    if (!vids.length) { message.warning('请先上传参考视频，再生成深度视频'); return; }
+    const refId = vids[0].id;
+    state.depthGenerating = true;
+    state.depthTask = { taskId: '', jobId: '', status: 'queued', progress: 0, message: '正在提交深度视频任务…', results: null };
+    state.depthReady = null;
+    let taskId = '';
+    try {
+      const body = { ref_id: refId };
+      const resp = await fetch('/api/depth/generate', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error((data && data.error) || `HTTP ${resp.status}`);
+      taskId = data.taskId || '';
+      state.depthTask = Object.assign(state.depthTask, { taskId, jobId: data.jobId || '' });
+    } catch (e) {
+      state.depthGenerating = false;
+      message.error('深度视频任务提交失败：' + String(e.message || e));
+      return;
+    }
+    // 轮询任务直到完成/失败（后端负责下载产物与登记参考）
+    const poll = async () => {
+      if (!state.depthGenerating || !taskId) return;
+      let ok = false, d = {};
+      try {
+        const r = await fetch('/api/depth/tasks/' + encodeURIComponent(taskId));
+        d = await r.json().catch(() => ({}));
+        ok = r.ok;
+      } catch (_) {}
+      if (!state.depthGenerating) return;
+      state.depthTask = Object.assign(state.depthTask, {
+        status: (d && d.status) || 'queued',
+        progress: Number((d && d.progress) || 0),
+        message: (d && d.message) || state.depthTask.message
+      });
+      if (ok && d.status === 'done') {
+        state.depthGenerating = false;
+        state.depthReady = {
+          taskId, outputUrl: (d.results && d.results.output) || '',
+          ref_id: (d.results && d.results.ref_id) || '',
+          ref_url: (d.results && d.results.ref_url) || '',
+          ref_name: (d.results && d.results.ref_name) || ('深度视频_' + taskId)
+        };
+        message.success('深度视频生成完成！确认后可作为参考引导后续生成');
+      } else if (ok && d.status === 'error') {
+        state.depthGenerating = false;
+        message.error('深度视频生成失败：' + (d.error || '未知错误'));
+      } else {
+        setTimeout(poll, 2500);
+      }
+    };
+    poll();
+  },
+  // 把已完成的深度视频加入参考列表（kind=video），作为后续引导生成的参考；成功返回 true
+  addDepthRef() {
+    const r = state.depthReady;
+    if (!r || !r.ref_id) { message.warning('深度视频还未就绪'); return false; }
+    // 深度视频已缓存在后端 → 用缓存 id 引用，不重复上传；对话复原也可直接使用
+    if (state.refs.some(x => x.id === r.ref_id)) { message.info('该深度视频已在参考列表中'); return true; }
+    const cur = state.refs.filter(x => x.kind === 'video').length;
+    const REF_LIMITS_VIDEO = 3;
+    if (cur >= REF_LIMITS_VIDEO) {
+      message.warning('视频参考已达上限（3 个），请先移除一个再添加');
+      return false;
+    }
+    state.refs.push({
+      file: null, name: r.ref_name || '深度视频', url: r.ref_url || ('/api/refs/' + r.ref_id),
+      id: r.ref_id, kind: 'video', depth: true
+    });
+    actions.syncMode();      // 模式随参考自动重判（含视频 → video / mixed）
+    actions.persistConversation();
+    message.success('已把深度视频加入参考，可用于引导后续生成');
+    return true;
+  },
+  clearDepth() {
+    state.depthGenerating = false;
+    state.depthTask = null;
+    state.depthReady = null;
   },
 
   // 恢复「生成中刷新」断掉的任务：与正常生成完全一致地继续显示进度（秒数从任务开始时间戳算起），
