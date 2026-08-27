@@ -7,6 +7,7 @@ import { CONFIG } from './config.js';
 import { log } from './logger.js';
 import { sendJson, readJsonBody } from './util.js';
 import { refExists, readRefMeta, readRefBuffer, cacheRefBuffer } from './refs.js';
+import { isOssEnabled, depthKey, uploadFile } from './oss.js';
 
 // ===== DA3 深度视频服务 —— 后端「工具接口」=====
 // 上游（CONFIG.depthService，默认 http://10.127.48.252:31785，见 /help）是异步任务模型，简单契约：
@@ -164,14 +165,20 @@ async function finalizeDepth(taskId, job) {
   const results = {};
 
   // 逐个下载产物（当前仅主输出视频）；单个 4xx/404（无该产物）静默跳过
+  // OSS 启用时产物同步上传 OSS，results.<key> 交给 OSS 直链（前端直接从 OSS 拉取），失败回退本地交付
   const downloads = ARTIFACTS.map(async (a) => {
     try {
       const r = await da3Request(`/api/jobs/${encodeURIComponent(t.jobId)}/download?artifact=${a.key}`);
       if (r.statusCode === 200 && r.body.length) {
         fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, a.file), r.body);
-        results[a.key] = '/api/depth/result/' + taskId + '/' + a.file;
-        log(`[depth] ${taskId} artifact ${a.key} ${r.body.length}B`);
+        const local = path.join(dir, a.file);
+        fs.writeFileSync(local, r.body);
+        results[a.key] = '/api/depth/result/' + taskId + '/' + a.file;   // 默认本地交付
+        if (isOssEnabled()) {
+          const u = await uploadFile(depthKey(taskId, a.file), local, a.type);
+          if (u) results[a.key] = u;
+        }
+        log(`[depth] ${taskId} artifact ${a.key} ${r.body.length}B -> ${results[a.key]}`);
       }
     } catch (e) {
       log(`[depth] ${taskId} download ${a.key} error: ${e && e.message || e}`);
@@ -184,7 +191,7 @@ async function finalizeDepth(taskId, job) {
     try {
       const outFile = path.join(dir, ARTIFACTS[0].file);
       const buf = fs.readFileSync(outFile);
-      const ref = cacheRefBuffer(buf, {
+      const ref = await cacheRefBuffer(buf, {
         name: `深度视频_${taskId}.mp4`,
         kind: 'video',
         contentType: 'video/mp4'
@@ -201,7 +208,7 @@ async function finalizeDepth(taskId, job) {
   if (results.depth) {
     try {
       const buf = fs.readFileSync(path.join(dir, 'depth_results.zip'));
-      const ref = cacheRefBuffer(buf, {
+      const ref = await cacheRefBuffer(buf, {
         name: `深度结果_${taskId}.zip`,
         kind: 'file',
         contentType: 'application/zip'
@@ -234,7 +241,7 @@ export async function depthGenerate(req, res) {
   const refId = String(body.ref_id || '').trim();
   if (!refId || !refExists(refId)) return sendJson(res, 400, { error: '参考视频不存在或已失效，请重新上传' });
   const refMeta = readRefMeta(refId);
-  const refBuf = readRefBuffer(refId);
+  const refBuf = await readRefBuffer(refId);   // 参考文件可能在 OSS，按对象键异步取回
   if (!refBuf) return sendJson(res, 400, { error: '参考文件读取失败，请重新上传' });
   if (refMeta.kind && refMeta.kind !== 'video') {
     return sendJson(res, 400, { error: '深度视频需要上传「视频」参考，当前参考类型不是视频' });

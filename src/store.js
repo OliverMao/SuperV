@@ -449,7 +449,7 @@ export const actions = {
     state.agentSessionId = (c.id || '') + '_a';
     state.convId = c.id;
     rememberActiveConv(c.id);
-    state.history = (c.results || []).map(h => ({ url: h.url, label: h.label, meta: h.meta }));
+    state.history = (c.results || []).map(h => ({ url: h.url, label: h.label, meta: h.meta, poster: h.poster || '' }));
     const p = c.params || {};
     if (p.resolution) state.resolution = p.resolution;
     if (p.aspectRatio) state.aspectRatio = p.aspectRatio;
@@ -634,8 +634,8 @@ export const actions = {
     state.resultVideoUrl = url;
     state.currentMeta = meta || '';
   },
-  addToHistory(url, meta, anchor) {
-    state.history.unshift({ url, label: getters.modeLabel(), meta });
+  addToHistory(url, meta, anchor, poster) {
+    state.history.unshift({ url, label: getters.modeLabel(), meta, poster: poster || '' });
     if (state.history.length > 30) state.history.pop();
     // 生成结果作为智能体的这条回答的一部分挂在线程里（按时间顺序显示，不再堆在底部）
     if (anchor && anchor.role === 'assistant') {
@@ -824,7 +824,7 @@ export const actions = {
         state.videoTaskId = '';
         state.videoAnchorIndex = -1;
         actions.showResult(data.url, meta);
-        actions.addToHistory(data.url, meta, anchor);     // 落盘同时清掉任务凭证
+        actions.addToHistory(data.url, meta, anchor, data.poster || '');   // 落盘同时清掉任务凭证
         actions.registerAsset({ url: data.url, meta, prompt: state.prompt });
         message.success(`生成成功！耗时 ${secs}s`);
       } else if (ok && st === 'error') {
@@ -944,7 +944,7 @@ export const actions = {
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let url = '';
+      let url = '', poster = '';
       let lastError = '';
       while (true) {
         const { value, done } = await reader.read();
@@ -966,6 +966,7 @@ export const actions = {
             upstreamElapsed = ev.elapsed;   // 仅同步更精确耗时，展示仍由本地秒表驱动
           } else if (ev.type === 'done') {
             url = ev.url || '';
+            poster = ev.poster || '';
           } else if (ev.type === 'error') {
             lastError = ev.message || '生成失败';
           }
@@ -979,7 +980,7 @@ export const actions = {
       state.videoTaskId = '';          // 任务已完成：清掉恢复凭证（addToHistory 落盘时同步清掉）
       state.videoAnchorIndex = -1;
       actions.showResult(url, meta);
-      actions.addToHistory(url, meta, genAnchor);
+      actions.addToHistory(url, meta, genAnchor, poster);
       actions.registerAsset({ url, meta, prompt });   // 资产独立登记（与对话解耦：删对话不影响资产，删资产不影响对话内播放）
       message.success(`生成成功！耗时 ${elapsed}s`);
     } catch (err) {

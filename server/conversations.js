@@ -2,6 +2,7 @@ import { models } from './db/index.js';
 import { log } from './logger.js';
 import { sendJson, readJsonBody } from './util.js';
 import { authUser } from './users.js';
+import { mediaUrlToStable, mediaUrlToDirect, posterUrlToDirect } from './oss.js';
 
 // ===== 历史对话：数据库为唯一数据源（conversations 表）=====
 // REST API（对话按用户绑定 ownerId，全部需要登录，仅操作本人数据）：
@@ -70,7 +71,8 @@ export function sanitizeConv(raw) {
             applied: !!(t.result.applied)
           } : null,
           video: (t && t.video && typeof t.video === 'object') ? {
-            url: str(t.video.url, '', 400),
+            // 入库归一：OSS 直链回写还原为稳定路径
+            url: mediaUrlToStable(str(t.video.url, '', 400)),
             meta: str(t.video.meta, '', 400)
           } : null,
           // 用户消息随气泡附带的参考快照（刷新/重开后仍能展示在气泡里）
@@ -85,7 +87,8 @@ export function sanitizeConv(raw) {
       : [],
     results: Array.isArray(raw.results)
       ? raw.results.slice(0, 30).map(r => ({
-          url: str(r && r.url, '', 400),
+          // 入库归一：OSS 直链回写还原为稳定路径
+          url: mediaUrlToStable(str(r && r.url, '', 400)),
           label: str(r && r.label, '', 80),
           meta: str(r && r.meta, '', 400)
         }))
@@ -98,6 +101,22 @@ const parseJson = (s, d) => {
   if (s == null || s === '') return d;
   try { const v = JSON.parse(s); return v == null ? d : v; } catch (_) { return d; }
 };
+
+// 交付前端：把成片 url/poster 换成 OSS 预签名直链（播放/缩略图浏览器直连 OSS，不走后端）
+async function convToOss(conv) {
+  if (!conv) return conv;
+  const results = await Promise.all((conv.results || []).map(async (r) => {
+    if (!r || !r.url) return r;
+    const [url, poster] = await Promise.all([mediaUrlToDirect(r.url), posterUrlToDirect(r.url)]);
+    return { ...r, url, poster };
+  }));
+  const turns = await Promise.all((conv.turns || []).map(async (t) => {
+    if (!t || !t.video || !t.video.url) return t;
+    const [url, poster] = await Promise.all([mediaUrlToDirect(t.video.url), posterUrlToDirect(t.video.url)]);
+    return { ...t, video: { ...t.video, url, poster } };
+  }));
+  return { ...conv, results, turns };
+}
 
 // 数据库行 → 前端对象（重新过一遍 sanitizeConv，保证形状一致并过滤遗留脏字段）
 function rowToConv(row) {
@@ -141,7 +160,7 @@ export async function listConversations(req, res) {
     where: { ownerId: user.id },
     order: [['updatedAt', 'DESC']]
   });
-  const list = rows.map(rowToConv).filter(Boolean);
+  const list = await Promise.all(rows.map(rowToConv).filter(Boolean).map(convToOss));
   log(`[conv] ${user.username} list -> ${list.length} 条`);
   sendJson(res, 200, list);
 }

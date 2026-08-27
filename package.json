@@ -9,11 +9,16 @@
     "dev:web": "vite",
     "dev:server": "node server/index.js",
     "build": "vite build",
+    "migrate:oss": "node scripts/migrate-oss.mjs",
     "preview": "node scripts/preview.mjs",
     "preview:vite": "vite preview"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1119.0",
+    "@aws-sdk/lib-storage": "^3.1119.0",
+    "@aws-sdk/s3-request-presigner": "^3.1119.0",
     "@vicons/ionicons5": "^0.13.0",
+    "dotenv": "^17.4.2",
     "mysql2": "^3.24.2",
     "naive-ui": "^2.45.2",
     "sequelize": "^6.37.8",

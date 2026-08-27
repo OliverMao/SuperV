@@ -242,7 +242,7 @@ const configRows = (a) => {
                   :style="stackStyle(i)"
                   @click="openDetail(a)"
                 >
-                  <VideoThumb :url="a.url" />
+                  <VideoThumb :url="a.url" :poster="a.poster" />
                   <span class="sc-play"><n-icon :size="18"><PlayOutline /></n-icon></span>
                   <span class="sc-time">{{ timeAgo(a.createdAt) }}</span>
                   <button class="sc-del" title="删除资产" @click.stop="removeAsset(a)">
@@ -265,7 +265,7 @@ const configRows = (a) => {
                   @click="openDetail(a)"
                 >
                   <div class="ac-preview">
-                    <VideoThumb :url="a.url" />
+                    <VideoThumb :url="a.url" :poster="a.poster" />
                     <span class="ac-play"><n-icon :size="22"><PlayOutline /></n-icon></span>
                     <span class="ac-time">{{ timeAgo(a.createdAt) }}</span>
                     <button class="ac-del" title="删除资产" @click.stop="removeAsset(a)">

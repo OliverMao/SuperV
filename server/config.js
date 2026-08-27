@@ -1,9 +1,16 @@
 import path from 'path';
 import fs from 'fs';
+import dotenv from 'dotenv';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
+
+// ---- .env 配置加载（仅对配置文件里的默认值生效，真实环境变量优先级更高，不会被覆盖）----
+// 读取顺序：项目根目录 .env → server/.env（后读优先）；都可缺省。
+// server/.env 不应提交到版本库（含凭据），见 .gitignore；模板见 server/.env.example。
+dotenv.config({ path: path.join(ROOT, '.env'), quiet: true });
+dotenv.config({ path: path.join(__dirname, '.env'), quiet: true });
 
 // 端口优先级：命令 --port <n>  > 环境变量 PORT  >  默认 18090
 function pickPort() {
@@ -39,6 +46,44 @@ export const CONFIG = {
   // 视频预览图抽帧（ffmpeg/ffprobe；默认走系统 PATH——Windows 确保 D:\FFmpeg\bin 在 PATH，或用 FFMPEG_PATH / FFPROBE_PATH 指定）
   ffmpeg: process.env.FFMPEG_PATH || 'ffmpeg',
   ffprobe: process.env.FFPROBE_PATH || 'ffprobe',
+
+  // ---- S3 兼容对象存储（OSS）——生成成片/预览图的大文件托管 ----
+  // 目的：成片（mp4）与首帧预览图（jpg）上传至 OSS 后，前端直接向 OSS 拉取，
+  //     不再让大文件经后端 Node 中转（后端只负责生成/上传，交付走 CDN/OSS）。
+  // 凭据支持两套变量名的任意组合（OSS_* 优先，RUSTFS_* 兼容用户对象存储容器的环境变量名）：
+  //   OSS_ENDPOINT / RUSTFS_ENDPOINT    S3 兼容端点（含 scheme）——必需；若为 :9000 之类可省端口
+  //   OSS_BUCKET   / RUSTFS_BUCKET      桶名                                ——必需
+  //   OSS_ACCESS_KEY / RUSTFS_ACCESS_KEY  AccessKeyID                       ——必需
+  //   OSS_SECRET_KEY / RUSTFS_SECRET_KEY  SecretAccessKey                   ——必需
+  // 其余（全部可选，未配置走默认值 / 禁用）：
+  //   OSS_REGION=region（默认 us-east-1）
+  //   OSS_FORCE_PATH=1 路径风格（MinIO/自建 OSS 用 path-style；阿里云 OSS 虚拟托管风格则置 0）；默认 1
+  //   OSS_PREFIX=对象键前缀（默认 videos；成片 <prefix>/video_*.mp4、预览图同名 .jpg）
+  //   OSS_PUBLIC_BASE=公有读 CDN/域名（如 https://cdn.example.com；不设则自动用 endpoint/bucket 拼 URL）
+  //   OSS_ACL=public-read（默认：上传附带 ACL，返回公有直链）| none（不附带 ACL、也不签发预签名，
+  //           直接返回直链——适合桶级读策略放行的网关，如本仓库 server/.env 所配 rustfs）
+  //         | private（私有桶：不附带 ACL，返回预签名直读 URL；注意预签名有有效期 OSS_PRESIGN_TTL，
+  //           历史对话里早已落库的旧链接到期后会失效）
+  //   OSS_PRESIGN_TTL=私有桶预签名直读有效期秒（默认 6h）
+  //   OSS_MULTIPART=1 分片上传（默认 1，@aws-sdk/lib-storage；适合大视频，失败可对已传分片复用）
+  // 未配置（或缺失任一必需项）时自动回退本地落盘，不影响旧流程。
+  oss: {
+    endpoint: (process.env.OSS_ENDPOINT || process.env.RUSTFS_ENDPOINT || '').replace(/\/+$/, ''),
+    bucket: process.env.OSS_BUCKET || process.env.RUSTFS_BUCKET || '',
+    accessKeyId: process.env.OSS_ACCESS_KEY || process.env.RUSTFS_ACCESS_KEY || '',
+    secretAccessKey: process.env.OSS_SECRET_KEY || process.env.RUSTFS_SECRET_KEY || '',
+    enabled: !!(process.env.OSS_ENDPOINT || process.env.RUSTFS_ENDPOINT) &&
+             !!(process.env.OSS_BUCKET || process.env.RUSTFS_BUCKET) &&
+             !!(process.env.OSS_ACCESS_KEY || process.env.RUSTFS_ACCESS_KEY) &&
+             !!(process.env.OSS_SECRET_KEY || process.env.RUSTFS_SECRET_KEY),
+    region: process.env.OSS_REGION || 'us-east-1',
+    forcePathStyle: String(process.env.OSS_FORCE_PATH ?? '1') !== '0',
+    prefix: (process.env.OSS_PREFIX || 'videos').replace(/^\/+|\/+$/g, ''),
+    publicBase: (process.env.OSS_PUBLIC_BASE || '').replace(/\/+$/, ''),
+    acl: (process.env.OSS_ACL || 'public-read').toLowerCase(),
+    presignTtl: Number(process.env.OSS_PRESIGN_TTL || 6 * 60 * 60),
+    multipart: String(process.env.OSS_MULTIPART ?? '1') !== '0'
+  },
 
   // 参考文件缓存（上传后按内容哈希去重存盘，对话复原/再次生成时按 id 复用，无需重新上传）
   refDir: path.join(__dirname, 'data', 'refs'),

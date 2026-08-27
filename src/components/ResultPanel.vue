@@ -32,7 +32,7 @@ import XgVideo from './XgVideo.vue';
           :class="{ active: item.url === state.resultVideoUrl }"
           @click="actions.selectHistory(item)"
         >
-          <VideoThumb :url="item.url" />
+          <VideoThumb :url="item.url" :poster="item.poster" />
           <div class="h-label">{{ item.label }}</div>
           <n-button quaternary circle size="tiny" class="h-del" @click.stop="actions.removeHistory(i)" title="删除">
             <n-icon :size="12"><CloseOutline /></n-icon>

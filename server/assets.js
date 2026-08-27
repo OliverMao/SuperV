@@ -2,6 +2,7 @@ import { models } from './db/index.js';
 import { log } from './logger.js';
 import { sendJson, readJsonBody } from './util.js';
 import { authUser } from './users.js';
+import { mediaUrlToStable, mediaUrlToDirect, posterUrlToDirect } from './oss.js';
 
 // ===== 资产库：GET/POST /api/assets、DELETE /api/assets/:id（assets 表持久化）=====
 // 资产按用户绑定（ownerId）：只查询/新增/删除本人资产，未登录一律 401。
@@ -65,8 +66,10 @@ function sanitizeConfig(p) {
 }
 export function sanitizeAsset(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const url = String(raw.url || '').trim();
-  if (!url) return null;
+  const rawUrl = String(raw.url || '').trim();
+  if (!rawUrl) return null;
+  // 入库 URL 一律归一为稳定路径（前端回传的 OSS 直链会被还原），避免库中落满会过期的预签名链接
+  const url = mediaUrlToStable(rawUrl);
   const now = Date.now();
   const filename = normUrl(url).split('/').pop().replace(/\.mp4$/i, '');
   const mode = MODE_WHITELIST.includes(raw.mode) ? raw.mode : 't2va';
@@ -230,9 +233,15 @@ export async function listAssets(req, res) {
     where: { ownerId: user.id },
     order: [['createdAt', 'DESC']]
   });
-  const list = rows.map(rowToAsset).filter(Boolean);
-  log(`[assets] ${user.username} list -> ${list.length} 条`);
-  sendJson(res, 200, { total: list.length, items: list });
+  // 交付给前端：url 换成 OSS 预签名直链（播放直连 OSS），并附 OSS 预览图直链
+  const items = await Promise.all(rows.map(async (row) => {
+    const a = rowToAsset(row);
+    if (!a) return null;
+    const [url, poster] = await Promise.all([mediaUrlToDirect(a.url), posterUrlToDirect(a.url)]);
+    return { ...a, url, poster };
+  })).then(list => list.filter(Boolean));
+  log(`[assets] ${user.username} list -> ${items.length} 条`);
+  sendJson(res, 200, { total: items.length, items });
 }
 
 // 生成成功后前端登记一条资产（同一视频 URL 幂等：已存在则刷新元数据）

@@ -474,7 +474,7 @@ defineExpose({ running, sendTurn });
               :title="'点击放大查看 ▶ ' + t.video.meta"
               @click="openVideo(t.video)"
             >
-              <VideoThumb :url="t.video.url" class="gen-video" />
+              <VideoThumb :url="t.video.url" :poster="t.video.poster" class="gen-video" />
               <span class="gen-play">▶</span>
               <div class="gen-meta">{{ t.video.meta }}</div>
             </div>
