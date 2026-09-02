@@ -30,4 +30,5 @@ console.log('📱 手机模式按设备 UA 自动切换；调试：控制台执�
 // 登录守卫以此为准：未登录一律进入 #/login。
 actions.initAuth().then(() => {
   createApp(App).use(router).mount('#app');
+  actions.initSkills();   // 拉取可用技能目录（预设 server/agent/skills），供 Agent 技能选择 UI 展示
 });

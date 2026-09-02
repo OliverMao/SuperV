@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 
-// 允许构建后运行 `pnpm preview --api_port <端口>` 指定后端 API 端口（默认 18090）。
-// 由 scripts/preview.mjs 把 --api_port 摘掉并写入 VITE_API_PORT 再交给 vite；
-// 这里保持三处兜底：argv(--api_port) > 环境变量 VITE_API_PORT > 默认 18090
+// 允许构建后运行 `pnpm preview --api_port <端口>` 指定后端 API 端口（默认 18080）。
+// 由 scripts/preview.mjs 把 --api_port 摘掉并写入 VITE_API_PORT 再交给 vite，
+// 同时以相同端口启动后端 server/index.js；
+// 这里保持三处兜底：argv(--api_port) > 环境变量 VITE_API_PORT > 默认 18080
 function pickApiPort() {
   const a = process.argv || [];
   for (let i = 0; i < a.length - 1; i++) {
@@ -19,7 +20,7 @@ function pickApiPort() {
     }
   }
   const envPort = parseInt(process.env.VITE_API_PORT || '', 10);
-  return envPort > 0 ? envPort : 18090;
+  return envPort > 0 ? envPort : 18080;
 }
 
 const proxies = {
@@ -48,6 +49,7 @@ export default defineConfig({
   },
   preview: {
     host: "0.0.0.0",
+    port: 8091,
     proxy: proxies
   }
 });

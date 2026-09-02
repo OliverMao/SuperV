@@ -5,12 +5,13 @@ import { sendJson } from './util.js';
 import { serveStatic } from './static.js';
 import { proxy } from './proxy.js';
 import { agentChat } from './agent.js';
+import { listSkills } from './skills.js';
 import { videoGenerate, serveVideoResult, serveVideoPoster, serveVideoTask } from './video.js';
 import { depthGenerate, serveDepthTask, serveDepthResult, serveDepthHealth } from './depthvideo.js';
 import { uploadRef, serveRef } from './refs.js';
 import { listLoginVideos, serveLoginVideo, initLoginVideos } from './loginpage.js';
 import {
-  listConversations, upsertConversation, deleteConversation, clearConversations
+  listConversations, getConversation, upsertConversation, deleteConversation, clearConversations
 } from './conversations.js';
 import { listAssets, createAsset, deleteAsset } from './assets.js';
 import { register, login, logout, me, initUserStore } from './users.js';
@@ -41,6 +42,10 @@ const server = http.createServer(async (req, res) => {
 
     // 智能体对话（SSE，pi SDK）
     if (pathOnly === '/api/agent/chat' && method === 'POST') return agentChat(req, res);
+
+    // 智能体技能目录（预设于 server/agent/skills；前端「选中智能体可调用哪些 skill」的清单来源）
+    //   GET /api/agent/skills → 全部可用技能（{ name, title, description, license, version, homepage }）
+    if (pathOnly === '/api/agent/skills' && method === 'GET') return sendJson(res, 200, { skills: listSkills() });
 
     // 参考文件缓存（上传后按内容哈希存盘，生成时按 id 复用；复原会话可展示/预览，无需重传）
     //   POST /api/refs?name=&kind=  → 上传一个参考文件（raw body），返回 { id, name, kind }
@@ -109,6 +114,7 @@ const server = http.createServer(async (req, res) => {
         if (method === 'DELETE') return clearConversations(req, res);
       } else if (rest.startsWith('/')) {
         const id = decodeURIComponent(rest.slice(1));
+        if (method === 'GET') return getConversation(req, res, id);
         if (method === 'PUT') return upsertConversation(req, res, id);
         if (method === 'DELETE') return deleteConversation(req, res, id);
       }

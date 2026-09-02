@@ -129,6 +129,13 @@ function removeConv(c) {
 function clearAll() {
   if (window.confirm('确定清空全部历史对话？')) { actions.clearConversations(); drawer.value = false; }
 }
+// 列表接口只回摘要（无 turns/results 明细）：条数用后端返回的计数，兼容本地新建的完整对象
+function convCount(c) {
+  return {
+    turns: Number(c.turnCount) || (Array.isArray(c.turns) ? c.turns.length : 0),
+    results: Number(c.resultCount) || (Array.isArray(c.results) ? c.results.length : 0)
+  };
+}
 function timeAgo(ts) {
   if (!ts) return '';
   const d = Date.now() - ts;
@@ -262,7 +269,7 @@ onBeforeUnmount(() => { drawer.value = false; });
           >
             <div class="hi-main">
               <div class="hi-title">{{ c.title }}</div>
-              <div class="hi-sub">{{ timeAgo(c.updatedAt) }} · {{ c.results.length }} 作品{{ c.turns.length ? ' · ' + c.turns.length + ' 条对话' : '' }}</div>
+              <div class="hi-sub">{{ timeAgo(c.updatedAt) }} · {{ convCount(c).results }} 作品{{ convCount(c).turns ? ' · ' + convCount(c).turns + ' 条对话' : '' }}</div>
             </div>
             <span class="hi-del" title="删除" @click.stop="removeConv(c)">
               <n-icon :size="14" color="var(--danger)"><TrashOutline /></n-icon>

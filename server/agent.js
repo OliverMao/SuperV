@@ -4,6 +4,7 @@ import { pathToFileURL } from 'url';
 import { CONFIG } from './config.js';
 import { log } from './logger.js';
 import { sendJson } from './util.js';
+import { resolveSkills, skillDirPath, readSkillMarkdown, listSkillReferences } from './skills.js';
 
 // 传给 pi 的任何文本都剔除「生成的视频」痕迹：只认本应用的成片交付地址
 // （/api/video/result/*.mp4 及其配套预览图 /api/video/poster/*.jpg）。
@@ -24,10 +25,11 @@ function getModelRuntime() {
   return modelRuntimePromise;
 }
 
-// sessionId → { session, busy }（一个对话 = 一个 pi session，多轮复用）
+// sessionId+skills → { session, busy }（一个对话 = 一个 pi session，多轮复用）
+// 技能参与会话缓存键：同一对话切换技能会新建 session（历史上下文仍整体传入，思路不断）
 const agentSessions = new Map();
 
-async function getAgentSession(sessionId, sysPrompt) {
+async function getAgentSession(sessionId, sysPrompt, skillPaths = []) {
   const existing = agentSessions.get(sessionId);
   if (existing) return existing;
   const runtime = await getModelRuntime();
@@ -39,7 +41,10 @@ async function getAgentSession(sessionId, sysPrompt) {
     cwd: CONFIG.agentDir,
     agentDir: CONFIG.agentPiDir,
     systemPrompt: CONFIG.agentSystemFile,
-    noExtensions: true, noSkills: true, noPromptTemplates: true, noContextFiles: true
+    noExtensions: true, noSkills: true, noPromptTemplates: true, noContextFiles: true,
+    // 前端选中的技能（预设于 server/agent/skills）→ 作为 additionalSkillPaths 挂进 pi 资源加载器：
+    // 技能 SKILL.md 进入 <available_skills> 系统提示区（read 工具可用时），模型可用 read 读取其 references。
+    additionalSkillPaths: skillPaths
   });
   await resourceLoader.reload();
   const sessionManager = SessionManager.create(CONFIG.agentDir, CONFIG.agentSessionDir);
@@ -52,7 +57,10 @@ async function getAgentSession(sessionId, sysPrompt) {
     resourceLoader,
     thinkingLevel: 'medium'
   });
-  const entry = { session, busy: false };
+  const entry = { session, busy: false, skillKey: sessionId };
+  if (skillPaths.length) {
+    log(`[agent] skills loaded: ${skillPaths.join(', ')}`);
+  }
   if (agentSessions.size > 20) {           // 简单上限：丢弃最旧的会话
     const oldest = agentSessions.keys().next().value;
     const oldEntry = agentSessions.get(oldest);
@@ -63,8 +71,70 @@ async function getAgentSession(sessionId, sysPrompt) {
   return entry;
 }
 
+// 智能体执行日志：把 pi session 的每一条事件完整打印到服务端日志（CONFIG.agentLog 开关，关闭则静默）。
+// 全部事件都记：轮次起止、消息起止、流式增量（思考/文本逐条）、工具调用与结果、错误等。
+function logAgentEvent(sessionId, e) {
+  if (!CONFIG.agentLog) return;
+  const t = e && e.type;
+  const one = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ');
+  try {
+    if (t === 'message_update') {
+      const parts = e.assistantMessageEvent && e.assistantMessageEvent.message && e.assistantMessageEvent.message.content;
+      if (Array.isArray(parts)) {
+        for (const p of parts) {
+          if (!p) continue;
+          if (p.type === 'tool_use') {
+            log(`[agent:trace] ${sessionId} ⚙ tool_use ${p.name || 'tool'} ${one(p.input)}`);
+          } else if (p.type === 'tool_result') {
+            const c = Array.isArray(p.content) ? p.content.map(x => x && x.text ? x.text : '').join('') : p.content;
+            log(`[agent:trace] ${sessionId} ⇠ tool_result ${one(c)}`);
+          } else {
+            log(`[agent:trace] ${sessionId} ~ ${p.type || 'part'} ${one(p.text)}`);
+          }
+        }
+      }
+    } else if (t === 'message_start') {
+      log(`[agent:trace] ${sessionId} → msg_start role=${(e.message && e.message.role) || ''}`);
+    } else if (t === 'message_end') {
+      const c = e.message && e.message.content;
+      const arr = Array.isArray(c) ? c : (c ? [c] : []);
+      for (const p of arr) {
+        if (!p) continue;
+        if (p.type === 'tool_use') log(`[agent:trace] ${sessionId} ⚙(end) tool_use ${p.name || 'tool'} ${one(p.input)}`);
+        else log(`[agent:trace] ${sessionId} →(end) ${p.type || 'part'} ${one(p.text)}`);
+      }
+    } else if (t === 'agent_error') {
+      log(`[agent:trace] ${sessionId} ✗ agent_error ${one(e.message)}`);
+    } else {
+      // 其余事件（session/agent_start/turn_start/turn_end/agent_end/agent_settled…）原样记录
+      log(`[agent:trace] ${sessionId} · ${t} ${one(JSON.stringify(e)).slice(0, 1000)}`);
+    }
+  } catch (_) { /* 日志失败不影响主流程 */ }
+}
+
+// 组装「已启用技能」段落：把仓库预设技能（server/agent/skills）的 SKILL.md 全量注入系统提示词，
+// 并在其基础上生成 references 读取指引（模型必要时用 read 工具加载更详细的模板/工作流）。
+function buildSkillsText(enabledSkills) {
+  if (!enabledSkills || !enabledSkills.length) return '';
+  const chunks = [];
+  for (const s of enabledSkills) {
+    const title = String(s.title || '').trim();
+    const md = readSkillMarkdown(s.name);
+    const refs = listSkillReferences(s.name);
+    let block = '### 技能「' + s.name + '」' + (title ? '（' + title + '）' : '');
+    if (String(s.description || '').trim()) block += '\n简介：' + String(s.description).trim();
+    if (refs.length) {
+      block += '\n参考文件（当任务命中该技能的细分模式、需要模板/工作流细节时，用 read 工具读取对应文件）：\n' + refs.map(r => '- ' + r.rel).join('\n');
+    }
+    if (md) block += '\n\n' + (title || s.name) + ' 的完整技能规则，必须原文遵循：\n\n' + md;
+    chunks.push(block);
+  }
+  return chunks.join('\n\n');
+}
+
 // 构造「视觉AI导演」系统提示词：覆盖 pi 默认 coding agent，专注视频前期导演与提示词策划
-function buildAgentSystem(refs, historyText = '', configText = '', genText = '') {
+function buildAgentSystem(refs, historyText = '', configText = '', genText = '', enabledSkills = []) {
+  const skillsText = buildSkillsText(enabledSkills);
   const modeTable = [
     ['t2va', 'FL2VA', '纯文本（无参考）'],
     ['first_frame', 'FL2VA', '1 张图，作为输出视频的第 1 帧（首帧引导）'],
@@ -83,12 +153,26 @@ function buildAgentSystem(refs, historyText = '', configText = '', genText = '')
     const countLine = Object.entries(counts).map(([k, n]) => `${kindName[k] || k}×${n}`).join('、');
     return `${countLine}（${refs.map(r => r.name || '(未命名)').join('、')}）`;
   })();
+  // 有技能时放宽工具禁令：仅允许 read（只读技能文件）；其余工具仍禁用，输出契约保持不变
+  const toolsBan = skillsText
+    ? `- 你**只允许调用 read 工具**，且仅用于读取 <available_skills> 中「已启用技能」的文件（SKILL.md 与 references/）；除此之外禁止调用任何其它工具、函数、API（包括 bash、write、edit、search、web 等）。
+- 除读取技能文件外，不要提议、暗示或执行任何本地操作；即使你能输出代码块或命令，也绝不这样做。
+- 你的全部输出只能是且仅是一个 JSON 对象。`
+    : `- 你**没有任何工具**。禁止调用任何工具、函数、API（包括但不限于 bash、read、write、edit、search、web 等任何工具），也不得在回复中产生任何工具调用（tool call / function call）。
+- 不要提议、暗示或执行任何本地操作；即使你能输出代码块或命令，也绝不这样做。
+- 你的全部输出只能是且仅是一个 JSON 对象。`;
   return `你是一位专业的「视觉AI导演」（Visual AI Director Agent），服务于视频生成前期策划。你**不是编程助手**：不要写代码、不要读文件、不要执行命令，只专注于导演策划与提示词创作。
 
 【硬性禁令（最高优先级，不可违背）】
-- 你**没有任何工具**。禁止调用任何工具、函数、API（包括但不限于 bash、read、write、edit、search、web 等任何工具），也不得在回复中产生任何工具调用（tool call / function call）。
-- 不要提议、暗示或执行任何本地操作；即使你能输出代码块或命令，也绝不这样做。
-- 你的全部输出只能是且仅是一个 JSON 对象。
+${toolsBan}
+${skillsText ? `
+
+【已启用技能（涉及对应领域时，必须严格按其规则执行；技能规则优先级高于通用导演准则）】
+${skillsText}
+
+【技能与输出契约的衔接】
+- 技能规则用于打磨 optimized_prompt 的内容质量；mode / config_changes / ref_selection / use_generated 等结构字段仍按本系统提示定义输出。
+- 技能若要求多段/多方案提示词（如系列母版、抽卡关键词、复拍分镜等），把它们按序组织进 optimized_prompt（各段用空行分隔），并在 notes 说明共几段及每段要点；生成时以主段执行。` : ''}
 
 你的核心能力与职责：
 1. 镜头语言设计：根据用户想生成的视频内容，规划景别（远/全/中/近/特写）、镜头运动（推/拉/摇/移/跟/环绕）、构图、光影、色调、风格、氛围与节奏，让画面有电影感。
@@ -153,6 +237,12 @@ export function agentChat(req, res) {
     const content = String(parsed.content || '').trim();          // 本轮用户消息（会话历史由 pi session 负责）
     const sessionId = String(parsed.sessionId || 'default').replace(/[^\w-]/g, '');
     const refs = Array.isArray(parsed.refs) ? parsed.refs : [];
+    // 前端选中的技能（preset 于 server/agent/skills）：解析成技能目录信息 + 绝对路径，
+    // 传入 DefaultResourceLoader.additionalSkillPaths；同时注入系统提示词规则。
+    const enabledSkills = resolveSkills(Array.isArray(parsed.skills) ? parsed.skills.map(s => String(s)).filter(Boolean).slice(0, 8) : []);
+    const skillPaths = enabledSkills.map(s => skillDirPath(s.name)).filter(Boolean);
+    // 会话缓存键带技能签名：切换技能 → 新建 pi session（历史上下文仍整体传入）
+    const sessionCacheKey = enabledSkills.length ? `${sessionId}|${enabledSkills.map(s => s.name).sort().join(',')}` : sessionId;
     // 完整对话上下文：全部轮次（不再截断），每轮附带该轮用户消息的参考（名称/类型，不含文件）；
     // 生成的成片（输出）由前端不传 + 此处 mask 双重排除，不进下一步对话
     const conversation = Array.isArray(parsed.conversation) ? parsed.conversation : [];
@@ -188,7 +278,7 @@ export function agentChat(req, res) {
 
     let entry;
     try {
-      entry = await getAgentSession(sessionId, buildAgentSystem(refs, historyText, configText, genText));
+      entry = await getAgentSession(sessionCacheKey, buildAgentSystem(refs, historyText, configText, genText, enabledSkills), skillPaths);
     } catch (e) {
       log(`[agent] session create error: ${e.message}`);
       send({ type: 'agent_error', message: String(e.message || e) });
@@ -203,7 +293,7 @@ export function agentChat(req, res) {
     entry.busy = true;
     const { session } = entry;
     let finished = false;
-    const unsubscribe = session.subscribe(e => send(e));
+    const unsubscribe = session.subscribe(e => { logAgentEvent(sessionId, e); send(e); });
     const finish = () => {
       if (finished) return;
       finished = true;

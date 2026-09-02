@@ -8,7 +8,7 @@ import {
 } from 'naive-ui';
 import {
   AddOutline, MicOutline, ArrowUpOutline, SparklesOutline,
-  FlashOutline, CubeOutline, SettingsOutline, LayersOutline
+  FlashOutline, CubeOutline, SettingsOutline, LayersOutline, RibbonOutline
 } from '@vicons/ionicons5';
 import { state, actions, getters } from '../store.js';
 import { ASPECTS, MODES } from '../config.js';
@@ -37,6 +37,20 @@ function onAgentModeSelect(k) { actions.setAgentMode(k); }
 const isAgentActive = (k) => k === state.agentMode;
 // 已开始的对话锁定模式：智能体的就是智能体的，不能中途切换
 const conversationStarted = computed(() => state.agentTurns.length > 0 || state.history.length > 0);
+
+// ---- 技能多选（选中「智能体可调用哪些 skill」；预设于 server/agent/skills，随对话持久化）----
+const isSkillOn = (name) => state.enabledSkills.includes(name);
+// 技能描述过长时截断展示（完整文本悬停可看）
+const shortDesc = (d) => {
+  const s = String(d || '').trim();
+  if (s.length <= 35) return s;
+  return s.slice(0, 35) + '…';
+};
+// 输入框占位在技能启用时给出提示，引导用户以技能专长对话
+const promptPlaceholder = computed(() => {
+  if (state.enabledSkills.length) return `已启用 ${state.enabledSkills.length} 个技能，用对应专长输入想法，和 Agent 一起创作…`;
+  return '输入想法、剧本，+ 添加参考，和 Agent 一起创作…';
+});
 
 // ---- 生成模式（Manual 手动模式可选手动指定：首图 / 首尾图 / 图像 / 视频等；自动判定随参考匹配）----
 const modeOptions = computed(() => [
@@ -230,7 +244,7 @@ function sendHandler() {
           :autosize="{ minRows: 3, maxRows: 8 }"
           class="prompt-input"
           :bordered="false"
-          placeholder="输入想法、剧本，+ 添加参考，和 Agent 一起创作…"
+          :placeholder="promptPlaceholder"
           @keydown.enter.exact="sendHandler"
         />
       </div>
@@ -246,6 +260,38 @@ function sendHandler() {
             <span class="tool-arrow" v-if="!conversationStarted">▾</span>
           </button>
         </n-dropdown>
+
+        <!-- 技能多选：用户直接选中当前智能体可调用哪些 skill（预设于 server/agent/skills） -->
+        <n-popover
+          v-if="state.agentMode === 'agent' && state.availableSkills.length"
+          trigger="click" placement="top-start" :width="320" class="skill-pop"
+        >
+          <template #trigger>
+            <button type="button" class="tool-btn" :class="{ 'tool-skill-on': state.enabledSkills.length }" title="为当前智能体选择可调用的技能（可多选，随对话保存）">
+              <n-icon :size="13" :color="state.enabledSkills.length ? 'var(--accent)' : 'var(--text4)'"><RibbonOutline /></n-icon>
+              <span class="tool-name" :class="{ 'tool-accent': state.enabledSkills.length }">技能</span>
+              <span v-if="state.enabledSkills.length" class="tool-val">{{ state.enabledSkills.length }} 个</span>
+              <span class="tool-arrow">▾</span>
+            </button>
+          </template>
+          <div class="skill-panel">
+            <div class="sp-head">选中智能体可调用的技能</div>
+            <div v-if="!state.availableSkills.length" class="sp-empty">暂无可用技能</div>
+            <div
+              v-for="sk in state.availableSkills"
+              :key="sk.name"
+              class="sp-item"
+              :class="{ on: isSkillOn(sk.name) }"
+              @click="actions.toggleSkill(sk.name)"
+            >
+              <span class="sp-check">{{ isSkillOn(sk.name) ? '✓' : '' }}</span>
+              <div class="sp-body">
+                <div class="sp-name">{{ sk.name }}<span v-if="sk.title" class="sp-title"> · {{ sk.title }}</span></div>
+                <div class="sp-desc" :title="sk.description">{{ shortDesc(sk.description) }}</div>
+              </div>
+            </div>
+          </div>
+        </n-popover>
 
         <n-dropdown v-if="state.agentMode === 'manual'" :options="modeOptions" trigger="click" placement="top-start" @select="onModeSelect" :render-label="o => withCheck(o, isGenModeActive)">
           <button type="button" class="tool-btn" title="生成模式">
@@ -459,6 +505,32 @@ function sendHandler() {
 .tool-accent { color: var(--accent); font-weight: 700; }
 .tool-val { font-size: 12px; color: var(--text5); font-weight: 600; }
 .tool-arrow { font-size: 10px; color: var(--text5); }
+.tool-skill-on { border: 1px solid var(--accent-border); }  /* 技能已启用时按钮描边强化 */
+
+/* 技能多选面板（选中智能体可调用哪些 skill） */
+.skill-panel { display: flex; flex-direction: column; gap: 2px; }
+.sp-head { font-size: 12px; color: var(--text4); padding: 2px 4px 8px; line-height: 1.5; }
+.sp-empty { font-size: 12px; color: var(--text5); padding: 6px 4px; }
+.sp-item {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 7px 8px; border-radius: 8px; cursor: pointer;
+  transition: background .15s;
+}
+.sp-item:hover { background: var(--surface-hover); }
+.sp-item.on { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.sp-check {
+  flex: 0 0 16px; width: 16px; height: 16px; margin-top: 2px;
+  border-radius: 5px; font-size: 12px; font-weight: 700; line-height: 14px; text-align: center;
+  color: transparent; border: 1px solid var(--border-soft);
+}
+.sp-item.on .sp-check {
+  color: var(--accent); border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.sp-body { flex: 1; min-width: 0; }
+.sp-name { font-size: 12px; color: var(--text2); font-weight: 600; word-break: break-all; }
+.sp-title { color: var(--text4); font-weight: 400; }
+.sp-desc { font-size: 11px; color: var(--text5); line-height: 1.5; margin-top: 2px; }
 .tool-locked { cursor: default; opacity: .55; }
 
 .in-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }

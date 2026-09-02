@@ -133,6 +133,9 @@ export const CONFIG = {
   agentSessionDir: path.join(ROOT, 'agent', '.pi', 'sessions'),
   agentSystemFile: path.join(ROOT, 'agent', '.pi', 'SYSTEM.md'),
   agentModel: 'litellm/Qwen3.8-27B',
+  // 智能体执行日志：把 pi session 每轮事件（轮次开始/结束、思考、工具调用、最终文本）打印到服务端日志
+  // 用于排查 skill 加载与对话流程；不需要时置 AGENT_LOG=0 关闭（留 1 或删除表示开启）
+  agentLog: (process.env.AGENT_LOG ?? '1') !== '0',
   // 本机全局 pi SDK（与 pi CLI 同一份）
   piSdkEntry: 'C:\\Users\\TeleAI\\AppData\\Roaming\\npm\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\index.js'
 };

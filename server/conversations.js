@@ -2,7 +2,8 @@ import { models } from './db/index.js';
 import { log } from './logger.js';
 import { sendJson, readJsonBody } from './util.js';
 import { authUser } from './users.js';
-import { mediaUrlToStable, mediaUrlToDirect, posterUrlToDirect } from './oss.js';
+import { mediaUrlToStable, mediaUrlToDirect, posterUrlToDirect, isOssEnabled, keyDirectOrPresigned } from './oss.js';
+import { refExists, readRefMeta } from './refs.js';
 
 // ===== 历史对话：数据库为唯一数据源（conversations 表）=====
 // REST API（对话按用户绑定 ownerId，全部需要登录，仅操作本人数据）：
@@ -50,10 +51,16 @@ export function sanitizeConv(raw) {
       seed: Number.isInteger(Number(p.seed)) ? Number(p.seed) : -1,
       steps: num(p.steps, 5, 1, 200),
       flowShift: num(p.flowShift, 12, 0, 200),
-      audioFlowShift: num(p.audioFlowShift, 3, 0, 200)
+      audioFlowShift: num(p.audioFlowShift, 3, 0, 200),
+      // 本对话启用的智能体技能名（只留 [a-z0-9-] 合法名，服务端再按仓库白名单过滤）
+      skills: Array.isArray(p.skills)
+        ? p.skills.slice(0, 8).map(v => /^[a-z0-9-]+$/.test(String(v)) ? String(v) : '').filter(Boolean)
+        : []
     },
     refs: Array.isArray(raw.refs)
       ? raw.refs.slice(0, 15).map(r => ({
+          // 必须保留 id：输入阶段（尚未发送）的参考也靠它刷新后按 /api/refs/<id> 复原展示，丢了就只剩占位图
+          id: str(r && r.id, '', 200),
           name: str(r && r.name, '', 200),
           kind: KIND_WHITELIST.includes(r && r.kind) ? r.kind : 'image'
         }))
@@ -102,7 +109,16 @@ const parseJson = (s, d) => {
   try { const v = JSON.parse(s); return v == null ? d : v; } catch (_) { return d; }
 };
 
-// 交付前端：把成片 url/poster 换成 OSS 预签名直链（播放/缩略图浏览器直连 OSS，不走后端）
+// 参考 id → OSS 直链（public/none 拼公开链，private 预签）；本地兑底或取不到 → ''（前端回退 /api/refs/<id> 302）
+async function directRefUrl(id) {
+  if (!id || !isOssEnabled() || !refExists(id)) return '';
+  const meta = readRefMeta(id);
+  if (!meta.objectKey) return '';
+  try { return (await keyDirectOrPresigned(meta.objectKey)) || ''; } catch (_) { return ''; }
+}
+
+// 交付前端：把成片 url/poster 换成 OSS 预签名直链；
+// 参考（用户气泡/会话级）也按 id 换成 OSS 直链 —— img/video/audio 浏览器直连 OSS，不再走后端 302 中转
 async function convToOss(conv) {
   if (!conv) return conv;
   const results = await Promise.all((conv.results || []).map(async (r) => {
@@ -110,12 +126,44 @@ async function convToOss(conv) {
     const [url, poster] = await Promise.all([mediaUrlToDirect(r.url), posterUrlToDirect(r.url)]);
     return { ...r, url, poster };
   }));
+  // 收集全部参考 id（会话级 + 各轮次气泡），去重后一次性解析直链
+  const allRefIds = [];
+  for (const r of conv.refs || []) if (r && r.id) allRefIds.push(r.id);
+  for (const t of conv.turns || []) for (const r of (t && t.refs) || []) if (r && r.id) allRefIds.push(r.id);
+  const refUrls = {};
+  await Promise.all([...new Set(allRefIds)].map(async (id) => { refUrls[id] = await directRefUrl(id); }));
+  const attachRefUrl = (r) => (r && r.id && refUrls[r.id]) ? { ...r, url: refUrls[r.id] } : r;
+  const refs = (conv.refs || []).map(attachRefUrl);
   const turns = await Promise.all((conv.turns || []).map(async (t) => {
-    if (!t || !t.video || !t.video.url) return t;
-    const [url, poster] = await Promise.all([mediaUrlToDirect(t.video.url), posterUrlToDirect(t.video.url)]);
-    return { ...t, video: { ...t.video, url, poster } };
+    if (!t) return t;
+    let turn = t;
+    if (t.refs && t.refs.some(r => r && r.id && refUrls[r.id])) turn = { ...turn, refs: turn.refs.map(attachRefUrl) };
+    if (!turn.video || !turn.video.url) return turn;
+    const [url, poster] = await Promise.all([mediaUrlToDirect(turn.video.url), posterUrlToDirect(turn.video.url)]);
+    return { ...turn, video: { ...turn.video, url, poster } };
   }));
-  return { ...conv, results, turns };
+  return { ...conv, refs, turns, results };
+}
+
+// 列表所需摘要：只返回侧栏渲染字段（id/标题/时间/条数等），不携带 turns/results 明细及
+// OSS 预签名直链签名，避免每次打开页面都拉全量内容并逐个签名；明细按需 GET 单条获取。
+function rowToSummary(row) {
+  if (!row) return null;
+  const d = row.get({ plain: true });
+  const turns = parseJson(d.turns, []);
+  const results = parseJson(d.results, []);
+  return {
+    id: d.id,
+    ownerId: d.ownerId,
+    title: d.title,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+    prompt: str(d.prompt, '', 300),          // 仅预览用，截断即可
+    mode: MODE_WHITELIST.includes(d.mode) ? d.mode : 't2va',
+    videoTaskId: d.videoTaskId || '',        // 生成中刷新：恢复凭证（列表展示「生成中」状态用）
+    turnCount: Array.isArray(turns) ? turns.length : 0,
+    resultCount: Array.isArray(results) ? results.length : 0
+  };
 }
 
 // 数据库行 → 前端对象（重新过一遍 sanitizeConv，保证形状一致并过滤遗留脏字段）
@@ -153,6 +201,7 @@ export function convToRowsForImport(arr) {
 }
 
 // ---- REST handlers（全部需要登录，且仅操作本人对话）----
+// GET /api/conversations：仅返回侧栏列表所需摘要（明细由 GET /api/conversations/:id 按需获取）
 export async function listConversations(req, res) {
   const user = await authUser(req);
   if (!user) return sendJson(res, 401, { error: '未登录或登录已过期' });
@@ -160,9 +209,21 @@ export async function listConversations(req, res) {
     where: { ownerId: user.id },
     order: [['updatedAt', 'DESC']]
   });
-  const list = await Promise.all(rows.map(rowToConv).filter(Boolean).map(convToOss));
-  log(`[conv] ${user.username} list -> ${list.length} 条`);
+  const list = rows.map(rowToSummary).filter(Boolean);
+  log(`[conv] ${user.username} list -> ${list.length} 条（摘要）`);
   sendJson(res, 200, list);
+}
+
+// GET /api/conversations/:id：按需返回单条完整对话（含 turns/results 与 OSS 直链），打开时才查询
+// 未找到返回 404（前端回退到已缓存的摘要展示）
+export async function getConversation(req, res, id) {
+  const user = await authUser(req);
+  if (!user) return sendJson(res, 401, { error: '未登录或登录已过期' });
+  const row = await models.Conversation.findOne({ where: { id, ownerId: user.id } });
+  if (!row) return sendJson(res, 404, { error: '对话不存在' });
+  const conv = await convToOss(rowToConv(row));
+  log(`[conv] ${user.username} get ${id}`);
+  sendJson(res, 200, conv);
 }
 
 export async function upsertConversation(req, res, id) {

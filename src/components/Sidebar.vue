@@ -52,6 +52,12 @@ function railClick(item) {
 
 // ---- 历史对话列表 ----
 const filteredConvs = computed(() => state.conversations);
+function convCount(c) {
+  return {
+    turns: Number(c.turnCount) || (Array.isArray(c.turns) ? c.turns.length : 0),
+    results: Number(c.resultCount) || (Array.isArray(c.results) ? c.results.length : 0)
+  };
+}
 function timeAgo(ts) {
   if (!ts) return '';
   const d = Date.now() - ts;
@@ -182,7 +188,7 @@ function clearAll() {
             </template>
             <template v-else>
               <div class="conv-title" :title="c.title">{{ c.title }}</div>
-              <div class="conv-sub">{{ timeAgo(c.updatedAt) }} · {{ c.results.length }} 作品{{ c.turns.length ? ' · ' + c.turns.length + ' 条对话' : '' }}</div>
+              <div class="conv-sub">{{ timeAgo(c.updatedAt) }} · {{ convCount(c).results }} 作品{{ convCount(c).turns ? ' · ' + convCount(c).turns + ' 条对话' : '' }}</div>
             </template>
           </div>
           <div class="conv-actions" @click.stop>

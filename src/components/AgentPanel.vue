@@ -251,6 +251,8 @@ async function startTurn(content) {
   const body = {
     sessionId: state.agentSessionId,
     content,
+    // 本对话启用的技能名（预设于 server/agent/skills）：服务端据此把技能规则注入系统提示词并挂载 pi skill
+    skills: state.enabledSkills.slice(),
     // 把配置栏信息同步给智能体（时长 / 分辨率 / 画幅 / 质量 / 步数），它不得再问这些
     config: `时长 ${state.duration} 秒；分辨率 ${state.resolution}（${state.width}×${state.height}）；画幅比例 ${state.aspectRatio}；生成质量 ${state.quality}（${state.steps} 步）`,
     // 每轮都带上当前全部参考（名称/类型，不含文件），便于中途纠正模式意图（如「不是首图，是角色参考」）
@@ -430,6 +432,12 @@ defineExpose({ running, sendTurn });
       <n-button quaternary circle size="small" class="agent-close" @click="actions.newChat()" title="新对话">
         <n-icon :size="16" color="var(--accent)"><AddOutline /></n-icon>
       </n-button>
+    </div>
+
+    <!-- 已启用的技能（前端选中智能体可调用哪些 skill） -->
+    <div v-if="state.enabledSkills.length" class="agent-skills">
+      <span class="ags-label">技能</span>
+      <span v-for="(s, si) in state.enabledSkills" :key="s" class="ags-chip">{{ s }}</span>
     </div>
 
     <!-- 对话区（ChatGPT 式，实时流式显示） -->
@@ -629,6 +637,18 @@ defineExpose({ running, sendTurn });
 .agent-head b { font-size: 13px; color: var(--text1); font-weight: 700; line-height: 1; }
 .agent-sub { font-size: 11px; color: var(--text5); align-self: center; line-height: 1; }
 .agent-close { margin-left: auto; align-self: center; }
+
+/* 已启用技能标签行 */
+.agent-skills {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 6px 24px 8px; border-bottom: 1px solid var(--border); flex: 0 0 auto;
+}
+.ags-label { font-size: 11px; color: var(--text5); }
+.ags-chip {
+  font-size: 11px; line-height: 18px; padding: 0 9px; border-radius: 99px;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid var(--accent-border);
+}
 
 .agent-body {
   flex: 1 1 auto; overflow-y: auto; padding: 18px 24px;

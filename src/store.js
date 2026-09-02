@@ -40,6 +40,16 @@ async function apiList() {
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
   return resp.json();
 }
+// 拉取单条完整对话（列表接口只回摘要，点击时才取明细并渲染）
+async function apiGet(id) {
+  const resp = await fetch(HISTORY_API + '/' + encodeURIComponent(id), {
+    method: 'GET',
+    headers: { authorization: 'Bearer ' + state.token }
+  });
+  if (resp.status === 401) throw new Error('AUTH_REQUIRED');
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  return resp.json();
+}
 async function apiUpsert(conv) {
   const resp = await fetch(HISTORY_API + '/' + encodeURIComponent(conv.id), {
     method: 'PUT',
@@ -136,7 +146,8 @@ function snapshotParams() {
     resolution: state.resolution, aspectRatio: state.aspectRatio, quality: state.quality,
     duration: state.duration, width: state.width, height: state.height,
     seed: state.seed, steps: state.steps, flowShift: state.flowShift, audioFlowShift: state.audioFlowShift,
-    modeAuto: state.modeAuto   // 生成模式手动/自动状态，随会话一起复原
+    modeAuto: state.modeAuto,   // 生成模式手动/自动状态，随会话一起复原
+    skills: state.enabledSkills.slice()   // 本对话启用的智能体技能（随会话一起复原）
   };
 }
 function snapshotRefs() {
@@ -192,7 +203,8 @@ function augmentRefsFromHistory(opts = {}) {
       state.refs.push({
         file: null,
         name: r.name || '参考',
-        url: '/api/refs/' + r.id,
+        // 优先用后端交付的 OSS 直链（明细接口已把参考 id 解析成直链）；无直链（本地兑底/未启用 OSS）回退后端 302
+        url: r.url || '/api/refs/' + r.id,
         kind: (r.kind === 'audio' || r.kind === 'video') ? r.kind : 'image',
         id: r.id,
         restored: true
@@ -216,7 +228,7 @@ function cloneTurn(t) {
     content: t.content || '',
     thinking: t.thinking || '',
     result: t.result ? { mode: t.result.mode, prompt: t.result.prompt, questions: (t.result.questions || []).slice(), notes: t.result.notes || '', configChanges: Object.assign({}, (t.result.configChanges || {})), applied: !!t.result.applied, depth: !!t.result.depth } : null,
-    video: t.video ? { url: t.video.url || '', meta: t.video.meta || '', refId: t.video.refId || '' } : null,   // 生成结果挂在对应智能体消息上
+    video: t.video ? { url: t.video.url || '', meta: t.video.meta || '', refId: t.video.refId || '', poster: t.video.poster || '' } : null,   // 生成结果挂在对应智能体消息上（poster = OSS 预览图直链，缩略图直连 OSS）
     refs: (t.refs || []).map(r => ({ id: r.id || '', name: r.name || '', kind: r.kind || '', url: r.url || '' }))   // 用户消息附带的参考快照
   };
 }
@@ -268,6 +280,10 @@ export const state = reactive({
   agentSessionId: '',        // 当前对话对应的 pi 会话 id
   agentTurns: [],            // 当前对话的智能体对话轮次 [{role, content, thinking, result?}]
   agentTitleApplied: false,   // 本对话是否已由智能体总结过标题（有则不再本地兜底覆盖）
+
+  // ---- 智能体技能（预设于 server/agent/skills；前端「选中智能体可调用哪些 skill」）----
+  availableSkills: [],       // 技能目录 GET /api/agent/skills：{ name, folder, title, description, license, version, homepage }
+  enabledSkills: [],         // 本对话已启用的技能名（随对话 params.skills 持久化，刷新/复原后仍生效）
 
   // ---- 用户系统（后端 /api/auth/*；登录后才能进入创作/资产页）----
   user: null,                // { id, username, nickname, createdAt }；null = 未登录
@@ -357,6 +373,7 @@ export const actions = {
     state.view = 'create';
     state.refs.forEach(revokeRefUrl);
     state.refs = [];
+    state.enabledSkills = [];
     message.success('已退出登录');
   },
   // 启动时（main.js await 调用）：读取本地 token 向后端校验；失效/过期则清除登录态
@@ -395,6 +412,7 @@ export const actions = {
     state.agentTitleApplied = false;
     state.history = [];
     state.view = 'create';
+    state.enabledSkills = [];
     message.info('已开启新对话');
   },
   goHistory() {
@@ -464,6 +482,22 @@ export const actions = {
     c.updatedAt = Date.now();
     queueServerSync(c.id);
   },
+  // 启动时拉取可用技能目录（预设于 server/agent/skills），供「选中智能体可调用哪些 skill」的 UI 展示
+  async initSkills() {
+    try {
+      const resp = await fetch('/api/agent/skills');
+      const data = await resp.json().catch(() => ({}));
+      state.availableSkills = Array.isArray(data && data.skills) ? data.skills : [];
+    } catch (_) { state.availableSkills = []; }
+  },
+  // 切换某个技能的启用状态（多选可叠加；随对话持久化）
+  toggleSkill(name) {
+    const set = new Set(state.enabledSkills);
+    if (set.has(name)) set.delete(name);
+    else set.add(name);
+    state.enabledSkills = Array.from(set);
+    if (state.convId) actions.persistConversation();
+  },
   // 启动时从后端拉取当前登录用户的历史对话（含旧版 localStorage 一次性迁移）
   async initHistory() {
     try {
@@ -488,14 +522,25 @@ export const actions = {
     await migrateLegacy();
     return state.conversations.length;
   },
-  openConversation(id) {
-    const c = state.conversations.find(x => x.id === id);
-    if (!c) return;
+  async openConversation(id) {
+    // 列表接口只返回摘要，点击时才按需拉取完整明细并渲染；拉取失败回退到内存摘要/本地对象
+    let c = state.conversations.find(x => x.id === id) || null;
+    try {
+      const d = await apiGet(id);
+      if (d) c = d;                    // 明细为准：含 turns/results/params/refs 等
+    } catch (_) { /* 后端暂不可用或本地未同步：继续用内存内容 */ }
+    if (!c || !c.id) return;
+    // 明细里标题/更新时间有变更 → 回填侧栏摘要项，保持列表展示与实际一致
+    const sum = state.conversations.find(x => x.id === c.id);
+    if (sum) {
+      if (c.title && sum.title !== c.title) sum.title = c.title;
+      if (c.updatedAt && sum.updatedAt !== c.updatedAt) sum.updatedAt = c.updatedAt;
+    }
     state.refs.forEach(revokeRefUrl);
     // 参考文件已缓存到后端：成功会话用 /api/refs/<id> 直接展示/预览，并可再次生成无需重传；
     // 老数据没有 id（或缓存已过期）→ url 为空、restored 标记为占位，重新生成时提示重传
     state.refs = (c.refs || []).map(r => ({
-      file: null, name: r.name, url: r.id ? '/api/refs/' + r.id : null,
+      file: null, name: r.name, url: r.url || (r.id ? '/api/refs/' + r.id : null),   // 优先 OSS 直链（明细接口已解析），无直链回退后端 302
       kind: r.kind, id: r.id || '', restored: true
     }));
     // 参考工作集兜底：对话轮次里附带过的参考（带缓存 id）一并恢复，
@@ -520,6 +565,8 @@ export const actions = {
     state.lastGenRefId = (lastGenItem && lastGenItem.refId) || '';
     state.lastGenPrompt = (lastGenItem && lastGenItem.prompt) || (c.lastGenPrompt || '');
     const p = c.params || {};
+    // 本对话启用的技能随会话复原（名称为后端校验白名单，服务端会忽略无效名）
+    state.enabledSkills = Array.isArray(p.skills) ? p.skills.map(s => String(s).trim()).filter(Boolean).slice(0, 8) : [];
     if (p.resolution) state.resolution = p.resolution;
     if (p.aspectRatio) state.aspectRatio = p.aspectRatio;
     if (p.quality) state.quality = p.quality;
@@ -567,6 +614,7 @@ export const actions = {
       state.lastGenPrompt = '';
       state.resultVideoUrl = '';
       state.currentMeta = '';
+      state.enabledSkills = [];
     }
     submitDelete(id);
     message.success('已删除对话');
@@ -586,6 +634,7 @@ export const actions = {
     state.lastGenPrompt = '';
     state.resultVideoUrl = '';
     state.currentMeta = '';
+    state.enabledSkills = [];
     submitClear();
     message.success('已清空全部历史');
   },
@@ -734,8 +783,8 @@ export const actions = {
     if (state.history.length > 30) state.history.pop();
     // 生成结果作为智能体的这条回答的一部分挂在线程里（按时间顺序显示，不再堆在底部）
     if (anchor && anchor.role === 'assistant') {
-      if (!anchor.video) anchor.video = { url, meta, refId: rid };
-      else state.agentTurns.push({ role: 'assistant', content: '', thinking: '', video: { url, meta, refId: rid } });  // 同一结果重复生成 → 另起一条
+      if (!anchor.video) anchor.video = { url, meta, refId: rid, poster: poster || '' };
+      else state.agentTurns.push({ role: 'assistant', content: '', thinking: '', video: { url, meta, refId: rid, poster: poster || '' } });  // 同一结果重复生成 → 另起一条
       if (anchor.result) anchor.result.applied = true;
     } else {
       const lastTurn = state.agentTurns[state.agentTurns.length - 1];
