@@ -121,7 +121,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 405, { error: 'Method Not Allowed' });
     }
 
-    // 上游 vLLM 代理
+    // 上游 SGLang 代理
     if (pathOnly.startsWith('/v1/')) return proxy(req, res);
 
     // 静态前端

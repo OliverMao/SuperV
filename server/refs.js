@@ -203,7 +203,7 @@ export async function serveRef(req, res, id) {
   });
 }
 
-// ===== 组装上游 multipart：fields + 参考文件（input_references）=====
+// ===== 组装上游 multipart：fields + 参考文件（part 名由调用方按上游协议指定）=====
 export function buildMultipart(fields, files) {
   const boundary = '----h3web-' + Date.now().toString(36) + '-' + crypto.randomBytes(6).toString('hex');
   const parts = [];
@@ -224,6 +224,8 @@ export function buildMultipart(fields, files) {
 }
 
 // 按 id 从缓存（OSS 或本地）取回参考文件，组装成上游 requested 的 input_references parts
+// 每个条目附 kind（image|video|audio），供调用方按参考类型映射上游 multipart 的 part 名
+// （如 SGLang 视频层：image → input_reference、video → video_reference）
 export async function resolveRefParts(ids) {
   const files = [];
   for (const id of (ids || [])) {
@@ -235,7 +237,8 @@ export async function resolveRefParts(ids) {
       field: 'input_references',
       filename: meta.name || 'ref',
       contentType: meta.contentType || 'application/octet-stream',
-      buffer
+      buffer,
+      kind: meta.kind || 'image'
     });
   }
   return files;

@@ -35,6 +35,23 @@ export const CONFIG = {
   port: pickPort(),
   upstream: (process.env.UPSTREAM || 'http://10.127.48.252:32465').replace(/\/+$/, ''),
 
+  // 视频生成上游（SGLang 0.5.19，OpenAI-Sora 兼容视频层 / MiniMaxH3Pipeline）：异步任务模型
+  //   POST /v1/videos 提交（multipart）→ GET /v1/videos/{id} 轮询 → GET /v1/videos/{id}/content 下载成片
+  //   旧 vLLM 部署为同步接口 POST /v1/videos/sync —— videoEngine=auto 时由 server/video.js 运行时探测自动选协议
+  // 引擎选择规范化：仅接受 auto|sglang|vllm（大小写不敏感）；其它值 console.warn 一句并回退 auto，
+  // 避免 VIDEO_ENGINE 拼错值（如 sglan）在 video.js 里被当成强制协议误分支
+  videoEngine: (() => {
+    const raw = String(process.env.VIDEO_ENGINE || 'auto').toLowerCase();
+    if (raw === 'auto' || raw === 'sglang' || raw === 'vllm') return raw;
+    console.warn(`[config] VIDEO_ENGINE 非法值 "${process.env.VIDEO_ENGINE}"，仅支持 auto|sglang|vllm，已回退 auto`);
+    return 'auto';
+  })(),                                                                   // 引擎选择：auto|sglang|vllm；auto=运行时自动探测（见 server/video.js detectEngine），非 auto 强制对应协议分支
+  videoModel: process.env.VIDEO_MODEL || '/workspace/s/yuanc/jzy/VideoCam/VLLM/H3/MiniMax-H3',   // 上游 served model id（置空则请求不携带 model 字段）
+  videoTask: process.env.VIDEO_TASK || 'ref2va',                          // 上游任务类型（服务端必填 fl2va/ref2va/t2va；Mixed Reference 模式固定 ref2va，置空则请求不携带 task）
+  videoPlaceholder: process.env.VIDEO_PLACEHOLDER || '',                  // 自定义占位参考图路径（无参考生成时用）；空 = 用内置 64x64 中性灰图
+  videoPollMs: Number(process.env.VIDEO_POLL_MS || 2000),                 // 上游任务轮询间隔（ms）
+  videoTimeoutMs: Number(process.env.VIDEO_TIMEOUT_MS || 30 * 60 * 1000), // 生成总超时（ms，提交 + 轮询全程）
+
   // 静态前端（Vue 构建产物）
   dist: path.join(ROOT, 'dist'),
   legacy: path.join(ROOT, 'public'),
